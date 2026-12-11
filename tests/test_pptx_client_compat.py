@@ -282,3 +282,46 @@ class TestHeadingParseIsLinear:
         slide = slide_from_text("# a" + " " * 50_000 + "b\n- x")
         assert time.perf_counter() - start < 0.5
         assert slide["title"].startswith("a") and slide["title"].endswith("b")
+
+
+class TestTemplateArgsParameter:
+    """template_args is published the way slides is: inline, no $ref."""
+
+    UNPORTABLE = {"oneOf", "$ref", "$defs", "discriminator", "const", "allOf", "not",
+                  "if", "then", "else", "patternProperties", "prefixItems"}
+
+    @pytest.fixture(scope="class")
+    @classmethod
+    def published(cls):
+        import asyncio
+        import main
+
+        async def schema():
+            for tool in await main.mcp.list_tools():
+                if tool.name == "create_powerpoint_presentation":
+                    return tool.parameters
+        return asyncio.run(schema())
+
+    def test_it_is_a_list_of_name_value_objects(self, published):
+        param = published["properties"]["template_args"]
+        assert param["type"] == "array"
+        assert param["description"]
+        item = param["items"]
+        assert set(item["properties"]) == {"name", "value"}
+        assert item["required"] == ["name", "value"]
+        assert item["additionalProperties"] is False
+
+    def test_only_portable_keywords(self, published):
+        rendered = json.dumps(published["properties"]["template_args"])
+        assert not [k for k in self.UNPORTABLE if f'"{k}"' in rendered]
+        assert "$defs" not in published
+
+    def test_a_map_is_accepted_and_anything_else_explained(self):
+        from pydantic import TypeAdapter
+        from pptx_tools.template_args import TemplateArgsInput
+
+        adapter = TypeAdapter(TemplateArgsInput)
+        assert adapter.validate_python({"a": "1"}) == [{"name": "a", "value": "1"}]
+        assert adapter.validate_python(None) == []
+        with pytest.raises(ValueError, match="list of"):
+            adapter.validate_python(["a"])

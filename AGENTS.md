@@ -35,6 +35,8 @@ template_registry.py  YAML merging (master + *.d/) for specs and for the
 inline_markdown.py  the inline-emphasis grammar shared by Word and PowerPoint
 markdown_table.py   the table-row grammar (is_table_line, split_row,
                     is_separator_cells) shared by Word and Excel
+template_tokens.py  the {{name}} token grammar and run planning for template
+                    arguments (PowerPoint today)
 warning_channel.py  DocumentWarning + WarningChannel: what a build worked around
 image_utils.py      image download/decode with the SSRF guard
 metrics.py          in-process counters for the admin Status page
@@ -142,6 +144,15 @@ backend → URL string or LibreChat artifact dict. Details:
   text field, and a direct assignment prints the markers instead.
 - Every warning takes a code from `pptx_tools/warnings.py`, and every code
   takes a severity in `WARNING_SEVERITY`.
+- Template arguments (`template_args`) fill only text the *template* owns —
+  master/layout shapes that are not placeholders, link targets, the spec's
+  `defaults.footer_text`, kept slides — through `pptx_tools/template_args.py`
+  and the grammar in `template_tokens.py`. Never substitute into caller text,
+  and never write a value back into the shared `TemplateSpec`: values belong to
+  one build. All value problems are collected into one `ValueError`.
+- Retarget a link with `part.relate_to()` and drop the old relationship with
+  `template_args._release()`, which drops it only once nothing references it —
+  never `drop_rel()`, which drops a relationship still in use by a second link.
 
 **Admin UI**
 - Build pages from `admin/components.py`, never hand-written FastHTML trees.
@@ -150,7 +161,9 @@ backend → URL string or LibreChat artifact dict. Details:
   what keeps a wide table from scrolling the whole page.
 - Per-kind wording and flags live in `admin/kinds.py`, storage metadata in
   `admin/store.py`. Add a kind by editing those two tables, not by adding a
-  branch to a view.
+  branch to a view. Branch on the flags, never the kind name: `has_args` (the
+  kind declares arguments — Word, email, PowerPoint) and `own_tool` (each
+  template becomes an MCP tool — not PowerPoint) are separate questions.
 - The top-level navigation lives in `admin/sections.py`: one `Section` per
   product area (Word, PowerPoint, Excel, Email, XML, Server) and its tabs.
   The nav, the tab bars, the routes and the dashboard are all derived from

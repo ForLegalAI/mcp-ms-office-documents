@@ -139,6 +139,27 @@ counts `![alt](src)` as a link, because that is how the inline renderers draw
 it; a caller that turns some of that shape into something else removes it
 first (Word's `_inline_text()` drops whole-line images and fenced code).
 
+`normalize_newlines()` lives here too: every newline spelling — a literal
+`\n` a model typed as two characters, CR and CRLF — becomes a real `\n`.
+It moved from `docx_tools/patterns.py` (which re-exports it, so Word's
+importers are unchanged) when PowerPoint's template arguments needed the same
+normalisation Word applies to a placeholder value.
+
+## `template_tokens.py`
+
+The `{{name}}` token grammar for template arguments, as pure functions with
+no Office XML in sight. `TOKEN_RE` matches `{{name}}` and `{{{name}}}` with
+the same meaning — the two spellings Word accepts — and, unlike Word's
+`PLACEHOLDER_PATTERN`, refuses a stray brace on one side (`{{{name}}`).
+`find_tokens()`, `find_near_misses()` (`{{ name }}`, `{{first-name}}`, a
+lopsided brace) and `find_conditional_markers()` serve validation and the
+admin analysis. `plan_runs(run_texts, wanted)` works out how to rebuild a
+group of adjacent runs so each wanted token is whole: literal text keeps its
+own run, a token takes the format of the run it starts in, the rule Word's
+placeholder replacement follows. PowerPoint's `pptx_tools.template_args` is
+the user today; moving Word's own placeholder handling onto it is a
+follow-up. `tests/test_template_tokens.py` covers it.
+
 ## `markdown_table.py`
 
 The Markdown table-row grammar the Word and Excel renderers share.

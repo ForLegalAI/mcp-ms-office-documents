@@ -114,9 +114,11 @@ def checked(form, field: str) -> bool:
 def build_pptx_spec(form) -> Dict[str, Any]:
     """Assemble a PowerPoint template spec from the submitted edit form.
 
-    Nothing like the docx/email spec: no ``args``, because a presentation
-    template takes no arguments. What it carries instead is how the deck should
-    be laid out — which layout plays each role, and the deck-wide defaults.
+    How the deck should be laid out — which layout plays each role, and the
+    deck-wide defaults — plus the ``args`` its ``{{name}}`` placeholders take,
+    from the same argument editor a Word template uses. Keys the form has no
+    control for are carried over from the stored spec by
+    :func:`carry_unedited` on save.
     """
     from pptx_tools.layouts import ROLES
 
@@ -152,6 +154,41 @@ def build_pptx_spec(form) -> Dict[str, Any]:
         defaults["show_slide_numbers"] = True
     if defaults:
         spec["defaults"] = defaults
+    args = parse_args_from_form(form)
+    if args:
+        spec["args"] = args
+    return spec
+
+
+#: What the PowerPoint edit form has a control for; anything else in a stored
+#: spec was written by hand and must survive a save from the UI.
+_PPTX_FORM_KEYS = frozenset({
+    "name", "description", "pptx_path", "default", "strip_slides", "layouts",
+    "defaults", "args", "enabled",
+})
+_PPTX_FORM_DEFAULTS = frozenset({"footer_text", "language", "show_slide_numbers"})
+
+
+def carry_unedited(kind: str, spec: Dict[str, Any],
+                   stored: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """*spec* with the stored keys the edit form cannot show put back.
+
+    The PowerPoint form rebuilds a spec from its fields alone, so a save used
+    to drop every key it has no control for — ``defaults.table`` and
+    ``defaults.chart`` written in the YAML by hand, for one. They are carried
+    forward from *stored*; a key the form does own is the form's to set or
+    clear. Other kinds are returned unchanged.
+    """
+    if kind != KIND_PPTX or not stored:
+        return spec
+    for key, value in stored.items():
+        if key not in _PPTX_FORM_KEYS and key not in spec:
+            spec[key] = value
+    stored_defaults = stored.get("defaults") or {}
+    if isinstance(stored_defaults, dict):
+        extra = {k: v for k, v in stored_defaults.items() if k not in _PPTX_FORM_DEFAULTS}
+        if extra:
+            spec["defaults"] = {**extra, **(spec.get("defaults") or {})}
     return spec
 
 

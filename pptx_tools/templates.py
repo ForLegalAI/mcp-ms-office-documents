@@ -33,6 +33,7 @@ from template_registry import gather_specs, is_enabled
 from template_utils import find_file_in_template_dirs
 
 from .constants import SLIDE_FORMAT_4_3, SLIDE_FORMAT_16_9
+from .template_args import normalize_args, scan_template
 
 logger = logging.getLogger(__name__)
 
@@ -68,6 +69,13 @@ class TemplateSpec:
     defaults: Dict[str, Any] = field(default_factory=dict)
     strip_slides: bool = True
     aspect: Optional[str] = None
+    # Declared template arguments, in Word's ``args`` shape
+    # (template_args.normalize_args). Read-only once built: specs are cached
+    # and shared by builds running on worker threads, so a build never writes
+    # its values here.
+    args: List[Dict[str, Any]] = field(default_factory=list)
+    # What scan_template found in the file, for the log and the admin.
+    scan: Optional[Any] = None
 
     def summary(self) -> Dict[str, Any]:
         """Serialisable description, for the template-listing tool."""
@@ -77,6 +85,9 @@ class TemplateSpec:
             "aspect": self.aspect,
             "default": self.is_default,
             "file": self.path.name,
+            # Always present, empty included, so a model can tell "takes no
+            # arguments" from "not reported".
+            "args": [dict(arg) for arg in self.args],
         }
 
 
@@ -243,6 +254,7 @@ def _spec_from_yaml(entry: Dict[str, Any]) -> Optional[TemplateSpec]:
         layouts={str(k): str(v) for k, v in layouts.items()},
         defaults=defaults,
         strip_slides=bool(entry.get("strip_slides", True)),
+        args=normalize_args(entry.get("args"), str(name)),
     )
 
 
@@ -276,11 +288,19 @@ def load_specs(force: bool = False) -> List[TemplateSpec]:
         specs = _legacy_specs()
     elif specs:
         # Fill in the aspect from each file, and make sure exactly one default.
+        # The template-argument scan rides on the same open, so discovery
+        # and its warnings cost nothing per call and are logged once per
+        # change rather than on every listing.
         for spec in specs:
             try:
-                spec.aspect = aspect_of(open_template(spec.path))
+                presentation = open_template(spec.path)
+                spec.aspect = aspect_of(presentation)
+                spec.scan = scan_template(presentation, keep_slides=not spec.strip_slides)
             except Exception as e:
                 logger.error("[pptx-templates] %s: could not open %s: %s", spec.name, spec.path.name, e)
+                continue
+            for issue in spec.scan.issues(spec.args):
+                logger.warning("[pptx-templates] %s: %s", spec.name, issue)
         if not any(spec.is_default for spec in specs):
             specs[0].is_default = True
 

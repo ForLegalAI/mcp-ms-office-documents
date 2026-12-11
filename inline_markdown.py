@@ -40,6 +40,36 @@ ESCAPE_RE = re.compile(r"\\([" + re.escape(string.punctuation) + r"])")
 # applies it to a whole token the inline pattern has already isolated.
 LINK_RE = re.compile(r"^\[([^\]\n]+)\]\(([^)\s]+)\)$")
 
+# Newline spellings that must all become a real "\n": the literal escape
+# sequences ("\n", "\r\n", "\r" written as text) that LLMs often emit instead of
+# a real newline, and genuine CR/CRLF line endings. Longest alternative first in
+# each pair so "\r\n" collapses to a single break rather than two.
+_NEWLINE_RE = re.compile(r'\\r\\n|\\[nr]|\r\n|\r')
+
+
+def normalize_newlines(text: str) -> str:
+    """Turn every newline spelling into a real ``\\n``.
+
+    Two kinds are folded here:
+
+    * **Literal escape sequences.** LLMs frequently emit a newline as the two
+      characters ``\\n`` (or ``\\r\\n``) inside a tool argument instead of a real
+      line break — often because tool/argument descriptions demonstrate ``\\n``
+      as if it were syntax. Left untouched, the backslash handler would strip the
+      slash and leave a stray ``n`` while the break is lost.
+    * **CR and CRLF line endings.** The block parser splits on ``\\n`` alone, so a
+      surviving ``\\r`` would sit at the end of every line and defeat the
+      trailing-space soft-break check (and land in the document as a stray
+      character).
+
+    Normalising both up front means one line-ending convention reaches the rest
+    of the renderer.
+    """
+    if not text:
+        return text
+    return _NEWLINE_RE.sub('\n', text)
+
+
 # The schemes a link may point at. Anything else — file:, a UNC or drive path,
 # a custom protocol handler, javascript: — is written as an external
 # relationship that the reader's Office resolves on click, so a model steered

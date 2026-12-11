@@ -13,7 +13,7 @@ span before any emphasis branch sees it.
 """
 
 import logging
-from typing import Optional
+from typing import Iterator, NamedTuple, Optional
 
 from inline_markdown import ESCAPE_RE, LINK_RE, build_inline_pattern, is_safe_link_target
 
@@ -130,13 +130,40 @@ def apply_inline_formatting(
     if alignment is not None:
         paragraph.alignment = alignment
 
-    # Handle escape sequences
+    for segment in iter_inline_segments(text, bold=bold, italic=italic):
+        _add_segment_run(paragraph, segment, font_size=font_size, hyperlinks=hyperlinks)
+
+
+class InlineSegment(NamedTuple):
+    """One run's worth of text and the formatting the markdown gave it.
+
+    *link* is the target exactly as written, not yet checked: a renderer makes
+    it clickable only when :func:`inline_markdown.is_safe_link_target` allows.
+    """
+
+    text: str
+    bold: bool = False
+    italic: bool = False
+    strike: bool = False
+    underline: bool = False
+    code: bool = False
+    baseline: Optional[str] = None
+    link: Optional[str] = None
+
+
+def iter_inline_segments(text: str, bold: bool = False,
+                         italic: bool = False) -> Iterator[InlineSegment]:
+    """Parse inline markdown into :class:`InlineSegment` records, in order.
+
+    The parse alone, with no slide in sight: :func:`apply_inline_formatting`
+    turns each segment into a run appended to a paragraph, and a template
+    argument's value is written as runs cloned from the token it replaces, at
+    the token's position (:mod:`pptx_tools.template_args`). Backslash escapes
+    are honoured. *bold* and *italic* are the context the text starts in.
+    """
     escape_ctx = {"map": {}, "counter": 0}
     text = _handle_escapes(text, escape_ctx)
-
-    # Parse and render
-    _parse_segment(text, paragraph, font_size=font_size, bold=bold, italic=italic,
-                   escape_ctx=escape_ctx, hyperlinks=hyperlinks)
+    yield from _segments(text, bold, italic, None, escape_ctx)
 
 
 # ---------------------------------------------------------------------------
@@ -199,74 +226,74 @@ def _add_run(paragraph, text: str, font_size=None, bold=False, italic=False,
     return run
 
 
-def _parse_segment(text: str, paragraph, font_size=None, bold=False, italic=False,
-                   escape_ctx=None, hyperlinks=True):
-    """Parse a text segment for inline markdown and create runs."""
+#: The face a `code` span is set in.
+CODE_FONT = 'Courier New'
+
+
+def _add_segment_run(paragraph, segment: InlineSegment, font_size=None, hyperlinks=True):
+    """Append *segment* to *paragraph* as one run."""
+    # A refused scheme keeps its label as plain text; the builder reports it
+    # once from a pre-scan (refused_link_targets).
+    link = segment.link if (hyperlinks and segment.link
+                            and is_safe_link_target(segment.link)) else None
+    _add_run(paragraph, segment.text, font_size=font_size, bold=segment.bold,
+             italic=segment.italic, strike=segment.strike,
+             underline=segment.underline,
+             font_name=CODE_FONT if segment.code else None,
+             hyperlink=link, baseline=segment.baseline)
+
+
+def _segments(text: str, bold: bool, italic: bool, link: Optional[str],
+              escape_ctx: dict) -> Iterator[InlineSegment]:
+    """Split *text* (escapes already masked) into segments, recursing into
+    the spans that nest: bold, italic and a link's label."""
+    def seg(body, **flags):
+        return InlineSegment(_restore_escapes(body, escape_ctx), bold=bold,
+                             italic=italic, link=link, **flags)
+
     for part in _INLINE_FORMAT_RE.split(text):
         if not part:
             continue
 
         if part.startswith('***') and part.endswith('***') and len(part) > 6:
             # Bold italic
-            _parse_segment(part[3:-3], paragraph, font_size=font_size, hyperlinks=hyperlinks,
-                           bold=True, italic=True, escape_ctx=escape_ctx)
+            yield from _segments(part[3:-3], True, True, link, escape_ctx)
 
         elif part.startswith('**') and part.endswith('**') and len(part) > 4:
             # Bold
-            _parse_segment(part[2:-2], paragraph, font_size=font_size, hyperlinks=hyperlinks,
-                           bold=True, italic=italic, escape_ctx=escape_ctx)
+            yield from _segments(part[2:-2], True, italic, link, escape_ctx)
 
         elif part.startswith('~~') and part.endswith('~~') and len(part) > 4:
             # Strikethrough
-            _add_run(paragraph, _restore_escapes(part[2:-2], escape_ctx),
-                     font_size=font_size, bold=bold, italic=italic, strike=True)
+            yield seg(part[2:-2], strike=True)
 
         elif part.startswith('__') and part.endswith('__') and len(part) > 4 and not part.startswith('___'):
             # Underline
-            _add_run(paragraph, _restore_escapes(part[2:-2], escape_ctx),
-                     font_size=font_size, bold=bold, italic=italic, underline=True)
+            yield seg(part[2:-2], underline=True)
 
         elif part.startswith('*') and part.endswith('*') and not part.startswith('**') and len(part) > 2:
             # Italic
-            _parse_segment(part[1:-1], paragraph, font_size=font_size, hyperlinks=hyperlinks,
-                           bold=bold, italic=True, escape_ctx=escape_ctx)
+            yield from _segments(part[1:-1], bold, True, link, escape_ctx)
 
         elif part.startswith('`') and part.endswith('`') and len(part) > 2:
             # Code (monospace)
-            _add_run(paragraph, _restore_escapes(part[1:-1], escape_ctx),
-                     font_size=font_size, bold=bold, italic=italic, font_name='Courier New')
+            yield seg(part[1:-1], code=True)
 
         elif part.startswith('^') and part.endswith('^') and len(part) > 2:
             # Superscript
-            _add_run(paragraph, _restore_escapes(part[1:-1], escape_ctx),
-                     font_size=font_size, bold=bold, italic=italic,
-                     baseline=_SUPERSCRIPT_BASELINE)
+            yield seg(part[1:-1], baseline=_SUPERSCRIPT_BASELINE)
 
         elif part.startswith('~') and part.endswith('~') and not part.startswith('~~') and len(part) > 2:
             # Subscript (single tilde; the strikethrough branch owns "~~")
-            _add_run(paragraph, _restore_escapes(part[1:-1], escape_ctx),
-                     font_size=font_size, bold=bold, italic=italic,
-                     baseline=_SUBSCRIPT_BASELINE)
+            yield seg(part[1:-1], baseline=_SUBSCRIPT_BASELINE)
 
         elif part.startswith('[') and _LINK_RE.match(part):
-            # Hyperlink: render the label with its own formatting, then point
-            # every run it produced at the target.
+            # Hyperlink: the label keeps its own formatting, and every segment
+            # it produces points at the target.
             label, target = _LINK_RE.match(part).groups()
-            first_new = len(paragraph.runs)
-            _parse_segment(label, paragraph, font_size=font_size, hyperlinks=hyperlinks,
-                           bold=bold, italic=italic, escape_ctx=escape_ctx)
-            address = _restore_escapes(target, escape_ctx)
-            # A refused scheme keeps its label as plain text; the builder
-            # reports it once from a pre-scan (refused_link_targets).
-            if hyperlinks and is_safe_link_target(address):
-                for run in paragraph.runs[first_new:]:
-                    run.hyperlink.address = address
+            yield from _segments(label, bold, italic,
+                                 _restore_escapes(target, escape_ctx), escape_ctx)
 
         else:
             # Plain text
-            _add_run(paragraph, _restore_escapes(part, escape_ctx),
-                     font_size=font_size, bold=bold, italic=italic)
-
-
-
-
+            yield seg(part)

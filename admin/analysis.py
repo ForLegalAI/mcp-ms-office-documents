@@ -210,10 +210,11 @@ class PptxAnalysis:
 
     Deliberately *not* an :class:`Analysis`. That type describes a parameterised
     document — placeholders, conditionals, args to declare. A presentation
-    template has none of those: it is a design, and what an admin needs to see
-    is which layouts it offers and which slide roles those cover. The only
-    field the two share is ``warnings``, which is all the shared view code
-    touches.
+    template is a design first, and what an admin needs to see is which
+    layouts it offers and which slide roles those cover. It can carry
+    ``{{name}}`` placeholders too, so it also has the three fields
+    :func:`reconcile` reads — ``placeholders``, and ``conditionals`` and
+    ``content_controls``, which a deck never has and stay empty.
     """
     kind: str = "pptx"
     aspect: Optional[str] = None
@@ -231,6 +232,11 @@ class PptxAnalysis:
     #: logo, rules and footer (#171).
     content_area: Optional[Dict[str, str]] = None
     warnings: List[str] = field(default_factory=list)
+    #: ``{{name}}`` tokens the builder would fill, from the same scan the
+    #: registry runs (pptx_tools.template_args.scan_template).
+    placeholders: List[str] = field(default_factory=list)
+    conditionals: List[str] = field(default_factory=list)
+    content_controls: List[Dict[str, Any]] = field(default_factory=list)
 
     @property
     def layout_names(self) -> List[str]:
@@ -288,6 +294,7 @@ def analyze_pptx(data: bytes) -> PptxAnalysis:
     from pptx.util import Emu
 
     from pptx_tools.layouts import CONFIGURED_ROLE_DEFAULT, ROLES, classify_layout
+    from pptx_tools.template_args import scan_template
     from pptx_tools.templates import aspect_of, open_template
 
     analysis = PptxAnalysis()
@@ -335,6 +342,15 @@ def analyze_pptx(data: bytes) -> PptxAnalysis:
                                   and role not in CONFIGURED_ROLE_DEFAULT]
         analysis.theme_fonts, analysis.theme_colors = _read_theme(presentation)
         _read_content_area(analysis, presentation)
+        try:
+            scan = scan_template(presentation)
+        except Exception as e:  # pragma: no cover - a template the scan cannot walk
+            analysis.warnings.append(f"Could not look for {{{{placeholders}}}}: {e}")
+        else:
+            analysis.placeholders = list(scan.tokens)
+            # Missing and orphan args are reconcile()'s job, against the args
+            # on screen; these are the findings that need no args to state.
+            analysis.warnings.extend(scan.issues(None))
 
     _add_pptx_warnings(analysis)
     return analysis

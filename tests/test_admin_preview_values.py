@@ -276,8 +276,9 @@ def test_the_values_form_is_offered_from_the_edit_page(admin_client):
     assert "/admin/docx/preview/values" in html
 
 
-def test_powerpoint_is_not_offered_a_values_form(admin_client):
-    """A presentation template declares no arguments; there is nothing to fill."""
+def test_powerpoint_is_offered_a_values_form(admin_client):
+    """A presentation template can declare {{name}} arguments, so it gets the
+    same "Preview with my values…" as a Word template."""
     client, _custom = admin_client
     source = project_root / "default_templates" / "default_pptx_template_16_9.pptx"
     _post(client, "/admin/pptx/draft", data={"name": "deck"},
@@ -288,7 +289,7 @@ def test_powerpoint_is_not_offered_a_values_form(admin_client):
         "original_name": "deck", "description": "d"})
 
     html = client.get("/admin/pptx/deck/edit").text
-    assert "/admin/pptx/preview/values" not in html
+    assert "/admin/pptx/preview/values" in html
 
 
 def test_the_values_form_needs_the_csrf_token(admin_client):

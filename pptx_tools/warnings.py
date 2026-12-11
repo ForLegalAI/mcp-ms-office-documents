@@ -53,6 +53,10 @@ CONTROL_CHARS_REMOVED = "control_chars_removed"
 LINK_REFUSED = "link_refused"
 FOOTER_UNSUPPORTED = "footer_unsupported"
 
+# Template arguments ({{name}} tokens in the template).
+TEMPLATE_ARG_UNKNOWN = "template_arg_unknown"
+TEMPLATE_ARG_LINK_REFUSED = "template_arg_link_refused"
+
 # Template configuration, reported against the slide that read it.
 TEMPLATE_OPTION_INVALID = "template_option_invalid"
 TEMPLATE_FONT_SIZE_INVALID = "template_font_size_invalid"
@@ -98,6 +102,9 @@ WARNING_SEVERITY: Dict[str, str] = {
     CONTROL_CHARS_REMOVED: SEVERITY_INFO,
     LINK_REFUSED: SEVERITY_WARNING,
     FOOTER_UNSUPPORTED: SEVERITY_WARNING,
+
+    TEMPLATE_ARG_UNKNOWN: SEVERITY_INFO,
+    TEMPLATE_ARG_LINK_REFUSED: SEVERITY_WARNING,
 
     TEMPLATE_OPTION_INVALID: SEVERITY_WARNING,
     TEMPLATE_FONT_SIZE_INVALID: SEVERITY_WARNING,

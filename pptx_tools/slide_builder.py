@@ -58,6 +58,7 @@ from .schema import Bullet, coerce_slides
 from . import warnings as W
 from .warnings import SlideWarning, make_warning
 from .templates import TemplateSpec, open_template, select_template
+from .template_args import apply_template_args, resolve_values, substitute_plain, to_pairs
 
 logger = logging.getLogger(__name__)
 
@@ -77,7 +78,8 @@ class PowerpointPresentation(SlideHelpers):
                  show_slide_numbers: bool = False,
                  language: Optional[str] = None,
                  template: Optional[str] = None,
-                 template_spec: Optional[TemplateSpec] = None):
+                 template_spec: Optional[TemplateSpec] = None,
+                 template_args: Any = None):
         """Initialize and build presentation.
 
         Args:
@@ -100,6 +102,11 @@ class PowerpointPresentation(SlideHelpers):
                 uploaded but not yet saved — going through the registry would
                 mean either finding nothing or writing the entry before the
                 admin has agreed to it.
+            template_args: Values for the template's declared arguments
+                (``{{name}}`` tokens in its masters, layouts and kept slides),
+                as a list of ``{"name", "value"}`` objects or a plain map. See
+                :mod:`pptx_tools.template_args`. A missing required argument
+                or a value of the wrong type raises ``ValueError``.
         """
         if not slides:
             raise ValueError("At least one slide is required")
@@ -114,6 +121,12 @@ class PowerpointPresentation(SlideHelpers):
 
         self.spec = None
         self.presentation = self._create_presentation(format, template, template_spec)
+        # Template arguments are written into the masters and layouts before
+        # anything reads them, so every slide built on a layout inherits the
+        # filled-in text. Raises ValueError for a call that cannot be honoured.
+        self._template_values: dict = {}
+        self._template_control_chars = 0
+        self._apply_template_args(template_args)
         self._layouts = LayoutResolver(
             self.presentation, self.spec.layouts if self.spec else None
         )
@@ -132,6 +145,11 @@ class PowerpointPresentation(SlideHelpers):
 
         defaults = self.spec.defaults if self.spec else {}
         self._footer_text = footer_text if footer_text is not None else defaults.get("footer_text")
+        if footer_text is None and self._footer_text and self._template_values:
+            # Only the template's own footer takes arguments; the caller's
+            # footer_text is the caller's text and is left as written. The
+            # footer is plain text, so a value's markdown is dropped there.
+            self._footer_text = substitute_plain(str(self._footer_text), self._template_values)
         self._show_slide_numbers = (
             show_slide_numbers if show_slide_numbers else bool(defaults.get("show_slide_numbers"))
         )
@@ -168,6 +186,7 @@ class PowerpointPresentation(SlideHelpers):
         and ``self._footer_text`` are cleaned in place.
         """
         _, removed = scrub_control_chars(self.slides)
+        removed += self._template_control_chars
         if self._footer_text:
             self._footer_text, n = clean_control_chars(str(self._footer_text))
             removed += n
@@ -184,9 +203,46 @@ class PowerpointPresentation(SlideHelpers):
         # own (it keeps the label as text); the caller hears it here, once.
         refused = [target for text in caller_strings(self.slides)
                    for target in refused_link_targets(text)]
+        refused += [target for text in self._template_values.values()
+                    for target in refused_link_targets(text)]
         if refused:
             self._warn_deck(W.LINK_REFUSED, refused_links_message(refused))
         return author
+
+    def _apply_template_args(self, template_args: Any) -> None:
+        """Fill the template's ``{{name}}`` tokens (template_args module).
+
+        Values are checked against the arguments the template declares; every
+        problem in the call is raised together as one ``ValueError``. A name
+        the template does not declare is ignored and reported.
+        """
+        pairs = to_pairs(template_args)
+        args = self.spec.args if self.spec is not None else []
+        name = self.spec.name if self.spec is not None else "built-in theme"
+        if not args and not pairs:
+            return
+        resolved = resolve_values(args, pairs, name)
+        if resolved.unknown:
+            declared = ", ".join(arg["name"] for arg in args) or "none"
+            self._warn_deck(
+                W.TEMPLATE_ARG_UNKNOWN,
+                f"template_args {', '.join(map(repr, resolved.unknown))} are not "
+                f"declared by template {name!r} and were ignored (it declares: {declared}).",
+            )
+        self._template_control_chars = resolved.control_chars
+        self._template_values = resolved.values
+        refused = apply_template_args(
+            self.presentation, resolved.values,
+            keep_slides=self.spec is not None and not self.spec.strip_slides,
+        )
+        if refused:
+            shown = ", ".join(t if len(t) <= 60 else t[:57] + "..." for t in refused[:3])
+            self._warn_deck(
+                W.TEMPLATE_ARG_LINK_REFUSED,
+                f"{len(refused)} template link(s) were removed because the filled-in "
+                f"target is not an http, https, mailto or tel link: {shown}. The "
+                "linked text was kept.",
+            )
 
     def _warn_deck(self, code: str, message: str) -> None:
         """Record a warning about the deck rather than any one slide."""

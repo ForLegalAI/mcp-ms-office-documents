@@ -13,7 +13,7 @@ contain, [`dynamic-templates.md`](dynamic-templates.md).
 | `admin/app.py` | `AdminContext` (the services a view needs), the routes, `build_admin_app()` / `build_combined_app()` — and nothing else |
 | `admin/components.py` | markup primitives (`card`, `field`, `data_table`, …) and the inlined theme |
 | `admin/sections.py` | one `Section` per product area (Word, PowerPoint, Excel, Email, XML, Server) and its tabs — the top-level navigation |
-| `admin/kinds.py` | one `KindDescriptor` per *dynamic* template kind: label, icon, wording, `has_args` |
+| `admin/kinds.py` | one `KindDescriptor` per *dynamic* template kind: label, icon, wording, `has_args`, `own_tool`, `arg_types` |
 | `admin/base_templates.py` | one `BaseSlot` per *static* base template (fixed filename, one of each) |
 | `admin/forms.py` | reading a submitted form back into a spec dict (the Options column is `parse_enum()`) |
 | `admin/assets.py` | what is in `custom_templates/` and what still references it |
@@ -374,19 +374,33 @@ Two tables, no new branches:
 1. `admin/store._KIND_META` — spec subdirectory, accepted extensions, the spec
    key naming the asset, and `clone_drops`: the keys a clone must not inherit
    (omit it when there are none).
-2. `admin/kinds.DESCRIPTORS` — label, icon, `has_args`, and the wording for the
-   name field, the table's detail column, the post-upload flash and the save
-   confirmation.
+2. `admin/kinds.DESCRIPTORS` — label, icon, `has_args`, `own_tool`,
+   `arg_types`, and the wording for the name field, the table's detail column,
+   the post-upload flash and the save confirmation.
 
 `KindDescriptor` re-exposes the storage fields as properties, so a view needs
 one lookup (`descriptor(kind)`) rather than reaching into both.
 
-Where behaviour genuinely differs, branch on `descriptor(kind).has_args` — the
-real distinction, not the kind name. A docx or email template is a
-parameterised document: it declares arguments and becomes an MCP tool, so
-"live" means a tool is registered. A pptx template is a design with no
-arguments; it becomes one more value for the presentation tool's `template`
-argument, so "live" means the registry re-read it.
+Where behaviour genuinely differs, branch on the descriptor's flags — the
+real distinctions, not the kind name. Two flags, because they no longer
+coincide:
+
+- `has_args` — the kind declares `args:`, so the editor shows the argument
+  table, the analysis reconciles detected placeholders against it, and the
+  preview offers a values form. Word, email and PowerPoint all set it.
+  `arg_types` is the type list the editor offers; PowerPoint's
+  (`PPTX_ARG_TYPES`) is narrower than Word's.
+- `own_tool` — each template becomes an MCP tool, so "live" means a tool is
+  registered. A pptx template does not (`own_tool = False`): it becomes one
+  more value for the presentation tool's `template` argument, its arguments
+  arrive through `template_args`, and "live" means the registry re-read it.
+
+**The pptx save keeps what the form does not show.** The form edits layouts,
+deck defaults and args; a hand-written spec may also hold `defaults.table`,
+`defaults.chart` or `notes`. `forms.carry_unedited()` copies those stored
+keys forward (the form's own keys, `_PPTX_FORM_KEYS`, always win), so an edit
+in the UI cannot silently delete YAML it never displayed. Word's form has the
+same exposure and does not carry yet.
 
 **Disabling is a spec key, not UI state.** `enabled: false` lives in the spec
 file and `template_registry.gather_specs()` drops it, which is why a disabled

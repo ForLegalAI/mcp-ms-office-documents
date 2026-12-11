@@ -1,9 +1,10 @@
 """Admin UI support for PowerPoint templates (Phase 3b).
 
 A presentation template is not the same kind of thing as a Word or email
-template — it declares no arguments and becomes no tool of its own — so most of
-what these tests assert is that the pptx path says and does something different
-from the other two, rather than reusing machinery that would be meaningless.
+template — it becomes no tool of its own — so most of what these tests assert
+is that the pptx path says and does something different from the other two.
+Its {{name}} arguments are the exception: they reuse Word's argument editor,
+reconciliation and preview values (TestPptxArguments).
 """
 import asyncio
 import io
@@ -454,13 +455,21 @@ class TestAdminRoutes:
         assert "Aptos" in r.text                   # theme font
         assert (custom / "brand.pptx").is_file()
 
-    def test_the_upload_form_offers_no_arguments(self, admin_client, pptx_bytes):
-        """A presentation template takes none; offering the editor would lie."""
+    def test_the_upload_form_offers_the_argument_editor_with_deck_types(
+            self, admin_client, pptx_bytes):
+        """A deck may declare {{name}} arguments, through Word's editor, but
+        a template with no placeholders gets no pre-filled rows, and a new
+        row offers only the types a deck can show."""
         client, _cfg, _custom, _mcp = admin_client
         r = _post(client, "/admin/pptx/draft", data={"name": "brand"},
                   files={"file": ("brand.pptx", pptx_bytes, "application/vnd.ms-powerpoint")})
-        assert "Add argument" not in r.text
-        assert 'name="arg_name"' not in r.text
+        assert "Add argument" in r.text
+        assert 'id="argrow-template"' in r.text
+        rows = r.text.split('id="argrows"', 1)[1].split("</tbody>", 1)[0]
+        assert 'name="arg_name"' not in rows
+        template = r.text.split('id="argrow-template"', 1)[1].split("</template>", 1)[0]
+        assert 'value="date"' in template
+        assert 'value="bool"' not in template and 'value="list"' not in template
 
     def test_a_potx_upload_keeps_its_extension(self, admin_client, pptx_bytes):
         client, _cfg, custom, _mcp = admin_client
@@ -611,3 +620,132 @@ class TestAdminRoutes:
         assert "brand" not in templates_mod.template_names()
         # The source file is kept, matching the other kinds.
         assert (custom / "brand.pptx").is_file()
+
+
+# =============================================================================
+# Template arguments ({{name}} placeholders)
+# =============================================================================
+
+def _pptx_with_token(text="By {{presenter}}") -> bytes:
+    """The shipped template with *text* in a text box on every layout."""
+    import copy
+    from pptx.util import Inches
+    prs = PptxReader(str(TEMPLATE_16_9))
+    scratch = prs.slides.add_slide(prs.slide_layouts[6])
+    box = scratch.shapes.add_textbox(Inches(1), Inches(6.6), Inches(6), Inches(0.5))
+    box.text_frame.text = text
+    for layout in prs.slide_layouts:
+        layout.shapes._spTree.append(copy.deepcopy(box._element))
+    buffer = io.BytesIO()
+    prs.save(buffer)
+    return buffer.getvalue()
+
+
+def _layout_text(deck_bytes: bytes) -> str:
+    doc = PptxReader(io.BytesIO(deck_bytes))
+    layout = doc.slides[0].slide_layout
+    return " ".join(s.text_frame.text for s in layout.shapes
+                    if s.has_text_frame and not s.is_placeholder)
+
+
+ARG_FIELDS = {"arg_name": "presenter", "arg_type": "string", "arg_required": "true",
+              "arg_default": "", "arg_enum": "", "arg_desc": "Who presents"}
+
+
+class TestPptxArguments:
+
+    def test_analysis_finds_the_placeholders(self):
+        analysis = analyze_pptx(_pptx_with_token("{{presenter}} {{ typo }}"))
+        assert analysis.placeholders == ["presenter"]
+        assert analysis.conditionals == [] and analysis.content_controls == []
+        assert any("{{ typo }}" in w for w in analysis.warnings)
+
+    def test_the_upload_prefills_a_row_per_placeholder(self, admin_client):
+        client, _cfg, _custom, _mcp = admin_client
+        r = _post(client, "/admin/pptx/draft", data={"name": "brand"},
+                  files={"file": ("brand.pptx", _pptx_with_token(), "application/octet-stream")})
+        rows = r.text.split('id="argrows"', 1)[1].split("</tbody>", 1)[0]
+        assert 'value="presenter"' in rows
+        assert "Detected placeholders" in r.text
+
+    def test_saving_writes_args_in_words_shape(self, admin_client):
+        import yaml
+        client, cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        _post(client, "/admin/pptx/save", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            **ARG_FIELDS})
+        spec = yaml.safe_load((cfg / "pptx_templates.d" / "brand.yaml").read_text())
+        assert spec["args"] == [{"name": "presenter", "type": "string", "required": True,
+                                 "description": "Who presents"}]
+        assert templates_mod.load_specs(force=True)[0].args[0]["name"] == "presenter"
+
+    def test_a_save_keeps_what_the_form_cannot_show(self, admin_client):
+        """defaults.table / defaults.chart written by hand used to be dropped."""
+        import yaml
+        client, cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        spec_dir = cfg / "pptx_templates.d"
+        spec_dir.mkdir(exist_ok=True)
+        (spec_dir / "brand.yaml").write_text(yaml.safe_dump({
+            "name": "brand", "pptx_path": "brand.pptx",
+            "defaults": {"language": "cs-CZ", "table": {"zebra": False},
+                         "chart": {"legend": "bottom"}},
+            "notes": "hand-written",
+        }), encoding="utf-8")
+        _post(client, "/admin/pptx/save", data={
+            "name": "brand", "original_name": "brand", "asset_filename": "brand.pptx",
+            "strip_slides": "1", "default_language": "de-DE"})
+        spec = yaml.safe_load((spec_dir / "brand.yaml").read_text())
+        assert spec["defaults"]["table"] == {"zebra": False}
+        assert spec["defaults"]["chart"] == {"legend": "bottom"}
+        assert spec["defaults"]["language"] == "de-DE"   # the form's to set
+        assert spec["notes"] == "hand-written"
+
+    def test_the_edit_page_reconciles_placeholders_and_args(self, admin_client):
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        _post(client, "/admin/pptx/save", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            **dict(ARG_FIELDS, arg_name="speaker")})
+        html = client.get("/admin/pptx/brand/edit").text
+        assert "Placeholders with no argument" in html and "presenter" in html
+        assert "Args with no matching placeholder" in html and "speaker" in html
+
+    def test_it_is_still_a_template_not_a_tool(self, admin_client):
+        client, _cfg, custom, mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        _post(client, "/admin/pptx/save", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            "is_default": "1", **ARG_FIELDS})
+        assert "brand" not in _tool_names(mcp)
+        listing = client.get("/admin/powerpoint/templates").text
+        assert "★ default" in listing
+        delete = client.get("/admin/pptx/brand/delete").text
+        assert "The live MCP tool" not in delete
+        assert "design" in client.get("/admin/new/pptx").text
+
+    def test_plain_preview_fills_a_required_arg_with_a_stand_in(self, admin_client):
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        r = _post(client, "/admin/pptx/preview", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            **ARG_FIELDS})
+        assert r.status_code == 200
+        assert _layout_text(r.content) == "By [presenter]"
+
+    def test_preview_with_my_values_uses_them(self, admin_client):
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        r = _post(client, "/admin/pptx/preview", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            "preview_values": "1", "value_presenter": "Jana", **ARG_FIELDS})
+        assert r.status_code == 200
+        assert _layout_text(r.content) == "By Jana"
+
+    def test_render_pptx_preview_passes_the_args_to_the_builder(self, tmp_path):
+        path = tmp_path / "brand.pptx"
+        path.write_bytes(_pptx_with_token())
+        spec = {"name": "brand", "args": [{"name": "presenter", "type": "string"}]}
+        data, _ = render_pptx_preview(path, spec, values={"presenter": "Jana"})
+        assert _layout_text(data) == "By Jana"
