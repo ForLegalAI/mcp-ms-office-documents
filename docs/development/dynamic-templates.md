@@ -11,6 +11,16 @@ document. They do not become tools; they become values for the `template`
 argument of the presentation tool. See
 [`tools/powerpoint.md`](tools/powerpoint.md).
 
+They do share one thing with Word: the `args:` list. A PowerPoint spec
+declares arguments in the same shape (`name`, `type`, `description`,
+`required`, `default`, `enum`), and the caller fills them through the
+presentation tool's `template_args` parameter rather than a tool of their own.
+The admin UI reuses the same argument editor and `reconcile()` for them; the
+kind descriptor's `own_tool = False` is what keeps PowerPoint out of the tool
+listing while `has_args = True` turns the editor on. PowerPoint publishes a
+narrower type set (`string`, `int`, `float`, `date`) — see
+[Template arguments](tools/powerpoint.md#template-arguments).
+
 ## Where specs come from
 
 | Source | Path | Written by |
@@ -292,7 +302,7 @@ admin to type them:
 |---|---|
 | `analyze_docx()` | `{{placeholders}}`, `{{#if}}` conditionals, the content controls (`describe_content_controls()`), the paragraph styles the file defines (for the style-mapping dropdowns) and which styles the renderer expects but the file lacks |
 | `analyze_html()` | Mustache variables and sections |
-| `analyze_pptx()` | Layouts, their placeholders, theme fonts and colours, plus warnings from `_add_pptx_warnings()` |
+| `analyze_pptx()` | Layouts, their placeholders, theme fonts and colours, the `{{placeholders}}` in template-owned text (`scan_template()`), plus warnings from `_add_pptx_warnings()` and the scan |
 | `analyze()` | Dispatches on kind |
 | `reconcile()` | Compares what was detected against the spec's declared `args`, so the UI can offer to add the missing ones and flag orphans; a tagged control counts as a use, and `control_issues` explains tags that will not fill (an option outside the enum, a drop-down missing an item, an unsupported kind) |
 | `propose_args_from_controls()` | An argument row per tag: a check-box group → a choice of its options, a bare check box → `bool`, a drop-down → a choice of its items, plain text → string; the control's Title becomes the description |

@@ -28,6 +28,7 @@ def _create_presentation_buffer(
     show_slide_numbers: bool = False,
     language: Optional[str] = None,
     template: Optional[str] = None,
+    template_args: Any = None,
 ) -> Tuple[io.BytesIO, List[SlideWarning]]:
     """Create a PowerPoint presentation and return its bytes and any warnings.
 
@@ -42,6 +43,8 @@ def _create_presentation_buffer(
     :param language: BCP-47 tag stamped on every slide-text run for proofing
         (chart text keeps the viewer's own language)
     :param template: Name of a registered template; overrides *format*
+    :param template_args: Values for the template's declared arguments, as a
+        list of ``{"name", "value"}`` objects or a plain map
     :return: ``(buffer, warnings)`` — the buffer is positioned at the start,
         and warnings are :class:`~pptx_tools.warnings.SlideWarning` records of
         anything the builder had to work around, each with a stable ``code``
@@ -60,6 +63,7 @@ def _create_presentation_buffer(
         show_slide_numbers=show_slide_numbers,
         language=language,
         template=template,
+        template_args=template_args,
     )
     return presentation.save(), presentation.warnings
 
@@ -73,6 +77,7 @@ def create_presentation(
     show_slide_numbers: bool = False,
     language: Optional[str] = None,
     template: Optional[str] = None,
+    template_args: Any = None,
 ) -> str:
     """Create a PowerPoint presentation from structured slides and upload it.
 
@@ -84,6 +89,8 @@ def create_presentation(
     :param show_slide_numbers: Whether to show slide numbers
     :param language: BCP-47 tag stamped on every slide-text run for proofing
         (chart text keeps the viewer's own language)
+    :param template: Name of a registered template; overrides *format*
+    :param template_args: Values for the template's declared arguments
     :return: Upload status or URL text
     """
     file_object, warnings = _create_presentation_buffer(
@@ -93,6 +100,7 @@ def create_presentation(
         show_slide_numbers=show_slide_numbers,
         language=language,
         template=template,
+        template_args=template_args,
     )
 
     try:

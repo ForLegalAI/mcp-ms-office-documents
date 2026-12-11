@@ -12,7 +12,7 @@ build step, see [`../architecture.md`](../architecture.md).
 | Name | Where | Used by |
 |------|-------|---------|
 | `create_powerpoint_presentation` | MCP tool declared in `main.py` | MCP clients |
-| `list_presentation_templates` | MCP tool declared in `main.py` | MCP clients, to discover template and layout names |
+| `list_presentation_templates` | MCP tool declared in `main.py` | MCP clients, to discover template and layout names and each template's `args` |
 | `_create_presentation_buffer()` | `pptx_tools/base_pptx_tool.py` | `main.py`, via `run_blocking`; returns `(BytesIO, warnings)` |
 | `PowerpointPresentation` | `pptx_tools/slide_builder.py` | the buffer function; tests; the admin UI preview (with `template_spec=`) |
 | `create_presentation()` | `pptx_tools/base_pptx_tool.py` | direct library use; builds and uploads synchronously, drops the warnings |
@@ -43,7 +43,7 @@ table; `test_every_code_has_a_severity` fails otherwise
 ## Pipeline
 
 ```
-slides (list of dicts, models, or strings)  +  format / template / author / footer_text / …
+slides (list of dicts, models, or strings)  +  format / template / template_args / author / …
   │
   ▼  PowerpointPresentation.__init__()                        slide_builder.py
   ├─ schema.coerce_slides()                                    validate → typed models
@@ -52,9 +52,15 @@ slides (list of dicts, models, or strings)  +  format / template / author / foot
   │    └─ TypeAdapter(Slides)    discriminated union on "type", extra="forbid"
   ├─ templates.select_template(name, format)                  templates.py
   │    └─ open_template()        .potx rewritten in memory; else Presentation()
+  ├─ _apply_template_args()                                    template_args.py
+  │    ├─ resolve_values()       caller's values checked against spec.args; every
+  │    │                         problem raised together as one ValueError
+  │    └─ apply_template_args()  {{name}} filled in masters, layouts (not their
+  │                              placeholders), kept slides and link targets
   ├─ LayoutResolver(presentation, spec.layouts)               layouts.py
   │    └─ classify_layout()      role per layout from placeholder types
-  ├─ template defaults           footer_text, language, slide numbers, table/chart defaults
+  ├─ template defaults           footer_text (its {{name}} filled, as plain text),
+  │                              language, slide numbers, table/chart defaults
   ├─ _scrub_caller_text()        XML-invalid characters out of every caller string
   │                              (control_chars_removed); refused link schemes
   │                              counted up front (link_refused)
@@ -96,16 +102,18 @@ warnings list instead.
 | `layouts.py` | Layout roles, `classify_layout()`, `role_for_slide()`, `LayoutResolver` |
 | `placeholder_style.py` | Reading placeholder geometry, character style, size and list style from a template, and replaying them on plain text boxes (`read_title_style()`, `read_content_rect()`, `content_columns()`, `read_body_font_size()`, `draw_title_box()`, `apply_list_style()`) |
 | `templates.py` | `TemplateSpec`, the registry loaded from YAML with an mtime-fingerprint cache, `.potx` handling, `select_template()`, `validate_templates()` |
+| `template_args.py` | `{{name}}` template arguments: `normalize_args()` (the YAML `args`), `canonical_type()` (a declared type's spelling, for the admin editor), `TemplateArgsInput` (the tool parameter), `resolve_values()`, `apply_template_args()`, `substitute_plain()` (the template footer), `scan_template()` (validation, discovery, admin analysis) |
 | `chart_utils.py` | Category charts from `CategoryChartData`, scatter from `XyChartData`, legend, title, data labels, axis titles |
-| `inline_formatting.py` | Renders the shared inline grammar into python-pptx runs |
+| `inline_formatting.py` | Parses the shared inline grammar into `InlineSegment` records (`iter_inline_segments()`) and renders them into python-pptx runs |
 | `constants.py` | Aspect ratios, positional layout fallbacks, typography, autofit ratios, table colours (theme names, not literals) |
 | `warnings.py` | The warnings channel as data: `SlideWarning`, the codes, and the one severity per code (severities from the shared `warning_channel.py`) |
 | `text_metrics.py` | Font resolution (metric-compatible substitutes, generic fallback) and wrapped line counting through Pillow |
 
-Two root modules are part of this pipeline: `inline_markdown.py` holds the
+Three root modules are part of this pipeline: `inline_markdown.py` holds the
 emphasis grammar (PowerPoint asks for superscript and subscript but not
-highlight), and `image_utils.py` downloads and validates images including
-the SSRF guard.
+highlight), `template_tokens.py` the `{{name}}` token grammar and run plan
+template arguments use, and `image_utils.py` downloads and validates images
+including the SSRF guard.
 
 ## How the interesting parts work
 
@@ -189,6 +197,94 @@ and `data_labels` default to real booleans and their value alone cannot say
 whether the caller chose it. Booleans from YAML may arrive as strings and are
 coerced by `_coerce_bool()`; a table `font_size` default is clamped to the
 schema's range by `_coerce_font_size()` because it bypasses the schema.
+
+### Template arguments
+
+A template author types `{{presenter}}` into a text box on a layout or the
+master and declares it under the spec's `args`, in the shape a Word dynamic
+template uses ([dynamic-templates.md](../dynamic-templates.md)); the caller
+passes `template_args`. `template_args.py` owns all of it, and it follows
+Word's rules on purpose: `required` defaults to true, a missing optional
+argument without a `default` becomes `""`, a token nobody declared stays as
+written, and a value is text with inline markdown in the format of the token
+it replaces. What differs is how the values arrive — one tool for every deck,
+so a list of `{name, value}` rather than typed fields (`to_pairs()` also
+takes a plain map, or either as JSON text, as the slides parameter takes a
+JSON string) — and that the server
+checks them itself: `resolve_values()` normalises newlines
+(`inline_markdown.normalize_newlines()`, as Word does), removes control
+characters, applies the 500-character cap and coerces by the declared type,
+in that order, and raises **one** `ValueError` naming every problem in the
+call. A failed call's error also lists the names the template does not
+declare, since a misspelt name is usually why a required one is missing, and
+the optional arguments not given, so a caller that skipped the listing can
+still pass them on its retry; a call that succeeds reports undeclared names
+only as `template_arg_unknown`. Shown text is `str()` of the coerced value, as in Word (`"042"` → `42`).
+
+**Required is enforced only on a template the caller chose.** Here the
+PowerPoint tool differs from a Word template, which *is* the tool the caller
+picked. A deck call that names no template lands on the default (or, since
+`format` always has a value, the first template of that aspect), and one that
+names an unregistered template gets a stand-in; neither caller could have
+known that template's arguments, and failing them would break every plain
+call the moment an admin declares a required argument. So the builder passes
+`enforce_required=False` to `resolve_values()` unless the template was named
+and found (or handed in by the admin preview): a missing required argument is
+then `""`, listed in `ResolvedArgs.missing`, and reported as
+`template_arg_missing`. Values the caller did give are checked either way, and
+a failure on a stand-in is prefixed with the substitution note, since the
+error otherwise names a template the caller never asked for. At load,
+`_warn_implicit_required()` logs every template a call naming none can reach
+(asked through `_pick()`, the registry-free core of `select_template()`) that
+requires an argument with no default.
+
+`apply_template_args()` runs right after the template is opened, before
+anything is built, so every slide inherits the filled-in layouts. It walks
+every master and each master's layouts (not `presentation.slide_layouts`,
+which is the first master's only), skipping their placeholders: python-pptx
+does not copy footer, date and slide-number placeholders onto a slide and
+`_apply_footer_and_slide_numbers()` rewrites the footer, so a token there
+would never be seen. Template slides are walked too when `strip_slides` is
+false. Within a paragraph, tokens are matched over **adjacent `a:r` runs
+only** — a line break or a field ends the group — and
+`template_tokens.plan_runs()` says how to rebuild them: literal text keeps
+its own run, a token is written as runs cloned from the run it starts in,
+with the segments of `inline_formatting.iter_inline_segments()` overlaid. A
+markdown link in a value becomes a hyperlink unless the token's run already
+carries the template's own link; then it is written as its label.
+
+Link targets are rewritten per `a:hlinkClick` / `a:hlinkMouseOver` /
+`a:hlinkHover` element through `part.relate_to()` and a reference-counted
+release, never by editing a relationship in place: one relationship can
+serve several runs. A token inside a longer target is percent-encoded (a
+value cannot add a `?bcc=` to a `mailto:`), a whole-target token takes the
+value as written, and a result that is not an allowed scheme removes the
+link and reports `template_arg_link_refused`. Both spellings of a token
+(`{{name}}` and its percent-encoded form) are filled in one regex pass, and
+each part's links are rewritten *before* its paragraphs: a value is caller
+text, so neither a value of `{{other}}` nor a token in a value's own
+markdown link is ever filled. Shapes are walked by class (`GroupShape`),
+never `shape_type`, which raises for a `p:sp` with no geometry and would
+fail every build on such a template. `defaults.footer_text` is
+filled by `substitute_plain()` where the builder reads it, as plain text,
+because the footer is written without inline rendering.
+
+`scan_template()` finds the tokens the builder would fill, plus what an
+author should hear about: tokens in placeholders, near misses (`{{ name }}`,
+a token crossing a line break), Word's conditional markers, and `{{` inside
+a chart or SmartArt part. It takes the spec's `defaults.footer_text` too,
+since the builder fills that, so an argument used only in the footer is not
+reported as one no token uses. `load_specs()` runs it on the open it already
+does for the aspect ratio and logs its findings once per registry change;
+`TemplateSpec.summary()` publishes `args`; the admin analysis reuses it. The
+admin analyses a file before it has a spec, so it records the template
+slides' tokens apart (`PptxAnalysis.slide_placeholders`) and
+`admin.analysis.pptx_placeholders()` adds them, and the footer default's, for
+the spec on screen. A scan failure in the admin is an observation, not a
+"Could not …" warning, which `is_unusable()` would read as a file that cannot
+be installed.
+Specs are cached and shared across worker threads, so a build never writes
+resolved values into `spec.args` or `spec.defaults`.
 
 ### Layout resolution
 
@@ -559,7 +655,8 @@ Both are reported.
 | A new chart type | `chart_utils.CHART_TYPE_MAP` and the `chart_type` literal in `ChartSlide` | Only category charts; an XY variant needs its own data path like scatter |
 | A new layout role | `layouts.py` (`ROLE_*`, `ROLES`, `ROLE_FALLBACK_INDEX`, `classify_layout()`) | Keep classification conservative; returning `None` is better than a confident wrong pick |
 | A new template default | `templates._spec_from_yaml()` passes `defaults` through; read it in the builder with `_setting()` | Coerce booleans and numbers, since YAML bypasses the slide schema |
-| A new inline span | `inline_markdown.py` (grammar) and `inline_formatting._parse_segment()` | Shared with Word; gate it with a `build_inline_pattern()` flag if only one renderer can draw it |
+| A new inline span | `inline_markdown.py` (grammar) and `inline_formatting._segments()` (a field on `InlineSegment`), then `_add_segment_run()` and `template_args._write_value()` | Shared with Word; gate it with a `build_inline_pattern()` flag if only one renderer can draw it |
+| A new argument type | `template_args._TYPES` and `_coerce()`, `admin/kinds.PPTX_ARG_TYPES` (published as the pptx kind's `arg_types`) | Show what Word would show for the same type: `str()` of the coerced value |
 
 ## Invariants and gotchas
 
@@ -599,6 +696,15 @@ Both are reported.
   from `idx` 11 and 12.
 - **Template defaults bypass the schema.** Coerce and clamp them in the
   builder, as `_coerce_bool()` and `_coerce_font_size()` do.
+- **Template arguments fill template-owned text only.** Masters, layouts
+  (not their placeholders), kept slides, link targets and
+  `defaults.footer_text` — never the caller's slides or `footer_text`. Go
+  through `template_tokens` for the grammar, and never write a resolved value
+  into the shared `TemplateSpec`.
+- **Retarget a link with `relate_to()` and release the old id only when
+  nothing refers to it.** `Part.drop_rel()` drops while one reference is
+  left, which is right only before the element is changed; `_release()`
+  counts first.
 - **The registry cache is keyed by file mtimes.** A test that writes a
   template and reads it back within the same clock tick can see a stale
   registry; call `clear_cache()`.
@@ -629,7 +735,10 @@ Both are reported.
 | `tests/test_pptx_body_font_size.py` | Reading the template's real body size, and the shrink factor and overflow warning that follow from it |
 | `tests/test_pptx_two_columns.py` | Columns matched by geometry on renumbered templates, and the warning each degraded path owes |
 | `tests/test_pptx_sections.py` | Outline-pane sections |
-| `tests/test_pptx_templates.py` | Registry loading, `.potx`, layout classification and resolution, defaults |
+| `tests/test_pptx_templates.py` | Registry loading, `.potx`, layout classification and resolution, defaults, `args` from YAML |
+| `tests/test_pptx_template_args.py` | `{{name}}` template arguments: where they are filled and where not, runs and inline markdown, link targets, Word's value rules, the footer, the scan, the tool boundary |
+| `tests/test_pptx_inline_segments.py` | The inline parse split from rendering, and that rendering is unchanged |
+| `tests/test_template_tokens.py` | The shared token grammar, near misses and the run plan |
 | `tests/test_admin_pptx.py` | Admin UI support for PowerPoint templates |
 | `tests/test_image_ssrf.py` | The image SSRF guard |
 
@@ -648,5 +757,9 @@ assert on shapes and XML. See [`../testing.md`](../testing.md).
 - **Placeholder `idx` conventions are assumed for footers and slide numbers**
   (`idx` 11 and 12). Bodies and columns are matched by geometry instead.
 - **No SmartArt.** KPI and timeline slides are built from autoshapes.
+- **Template arguments do not reach charts, SmartArt or the notes master**,
+  nor placeholders on layouts; the scan reports a token found there. A token
+  that crosses a line break or a field is not recognised. There are no
+  conditionals (`{{#if}}`) and no `bool` or `list` arguments in a deck.
 - **Category charts only in `chart`.** Scatter is its own slide type because
   it needs a different data object; bubble and combo charts are not offered.

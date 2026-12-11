@@ -383,7 +383,8 @@ ARG_ROWS_JS = """
 function adminAddArgRow(){
   var tb=document.getElementById('argrows');
   if(!tb) return;
-  tb.insertAdjacentHTML('beforeend', window.__ARG_ROW_HTML__);
+  var tpl=document.getElementById('argrow-template');
+  tb.insertAdjacentHTML('beforeend', tpl ? tpl.innerHTML : window.__ARG_ROW_HTML__);
 }
 function adminRemoveRow(btn){
   var tr=btn.closest('tr'); if(tr) tr.remove();

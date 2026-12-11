@@ -81,6 +81,7 @@ templates:
   #     image_text: "Picture with Caption"
   #
   #   # Optional. Applied when the tool call does not set the same option.
+  #   # A {{name}} token here is filled from template_args too (plain text).
   #   defaults:
   #     footer_text: "ACME s.r.o. · Confidential"
   #     show_slide_numbers: true
@@ -95,6 +96,27 @@ templates:
   #   # Drop any slides the template file itself contains (sample slides a
   #   # designer left in). Default true; they never belong in generated output.
   #   strip_slides: true
+  #
+  #   # Optional. Arguments for {{name}} tokens typed into text the template
+  #   # owns: master and layout text boxes (not their placeholders), tables
+  #   # and groups there, hyperlink targets, defaults.footer_text, and kept
+  #   # slides when strip_slides is false. The caller fills them through the
+  #   # tool's template_args parameter. Same shape as Word's args:
+  #   # required defaults to true; types are string, int, float, date.
+  #   # A token with no matching argument is left in the deck as written.
+  #   args:
+  #     - name: client
+  #       type: string
+  #       description: Client name shown on every slide's band
+  #     - name: deal_date
+  #       type: date
+  #       required: false
+  #       description: Date of the pitch, ISO (2026-03-01)
+  #     - name: confidentiality
+  #       type: string
+  #       enum: [Confidential, Internal, Public]
+  #       default: Confidential
+  #       description: Marking in the master's corner box
 
   # - name: legacy_4_3
   #   description: Older 4:3 deck, for printed handouts.

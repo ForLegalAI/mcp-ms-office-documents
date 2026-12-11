@@ -15,7 +15,7 @@ from __future__ import annotations
 import io
 from datetime import date as _date
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import pystache
 from docx import Document as DocxDocument
@@ -222,6 +222,7 @@ def render_pptx_preview(
     template_path,
     spec: Dict[str, Any],
     slides: List[Dict[str, Any]] = None,
+    values: Optional[Dict[str, Any]] = None,
 ) -> tuple:
     """Build the sample deck on a PowerPoint template; return ``(bytes, lines)``.
 
@@ -233,27 +234,44 @@ def render_pptx_preview(
     laid out on this template" is the single most useful thing a preview can
     tell an admin — as their rendered lines, since they go straight into a
     response header for a person to read.
+
+    The template's ``args`` go into the spec too, or every placeholder would
+    read as undeclared and stay literal. *values* are the admin's own (#168);
+    without them each argument is sampled by :func:`sample_values`, which
+    gives a required argument with no default a stand-in (``[name]``) — the
+    preview fills it so plain Preview works, while a real call without it
+    still fails.
     """
     from pptx_tools.slide_builder import PowerpointPresentation
+    from pptx_tools.template_args import normalize_args
     from pptx_tools.templates import TemplateSpec, aspect_of, open_template
 
     path = Path(template_path)
+    name = str(spec.get("name") or "preview")
+    args = normalize_args(spec.get("args"), name)
     aspect = aspect_of(open_template(path))
 
     template_spec = TemplateSpec(
-        name=str(spec.get("name") or "preview"),
+        name=name,
         path=path,
         description=str(spec.get("description") or ""),
         layouts=dict(spec.get("layouts") or {}),
         defaults=dict(spec.get("defaults") or {}),
         strip_slides=bool(spec.get("strip_slides", True)),
         aspect=aspect,
+        args=args,
     )
+
+    chosen = values if values is not None else sample_values(args)
+    template_args = [{"name": arg["name"], "value": "" if chosen.get(arg["name"]) is None
+                      else str(chosen[arg["name"]])}
+                     for arg in args if arg["name"] in chosen]
 
     presentation = PowerpointPresentation(
         slides if slides is not None else SAMPLE_DECK,
         format=aspect,
         template_spec=template_spec,
+        template_args=template_args,
     )
     return presentation.save().getvalue(), presentation.warning_messages
 

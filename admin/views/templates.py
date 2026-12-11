@@ -9,19 +9,23 @@ only differ in wording, the wording comes from
 """
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, Dict, List, Optional
 
 from fasthtml.common import (
     A, Button, Code, Div, Form, Input, Li, Option, P, Pre, Select, Span,
-    Textarea, Th, Tr, Td, Ul,
+    Template, Textarea, Th, Tr, Td, Ul,
 )
 
 from admin import components as c
-from admin.analysis import Analysis, PptxAnalysis, propose_args_from_controls, reconcile
+from admin.analysis import (
+    Analysis, PptxAnalysis, pptx_placeholders, propose_args_from_controls, reconcile,
+)
 from admin.kinds import ARG_TYPES, STYLE_GROUPS, descriptor
 from admin.sections import section_for_kind
 from admin.store import KIND_DOCX, KIND_PPTX
 from admin.views.shell import back_link, form_actions, kind_page, name_field
+from pptx_tools.template_args import canonical_type
 from template_registry import is_enabled
 
 # ---------------------------------------------------------------------------
@@ -135,7 +139,8 @@ def templates_panel(ctx, kind: str, csrf: str = ""):
 # ---------------------------------------------------------------------------
 
 
-def arg_row(arg: Optional[Dict[str, Any]] = None, cond: bool = False):
+def arg_row(arg: Optional[Dict[str, Any]] = None, cond: bool = False,
+            types=ARG_TYPES):
     """One editable argument row (parallel-indexed fields + remove button).
 
     The fields carry no ids: they repeat once per row under the same names, so
@@ -151,7 +156,7 @@ def arg_row(arg: Optional[Dict[str, Any]] = None, cond: bool = False):
     desc = arg.get("description", "")
     options = ", ".join(map(str, arg.get("enum") or []))
 
-    type_opts = [Option(t, value=t, selected=(t == atype)) for t in ARG_TYPES]
+    type_opts = [Option(t, value=t, selected=(t == atype)) for t in types]
     req_opts = [
         Option("required", value="true", selected=required),
         Option("optional", value="false", selected=not required),
@@ -307,7 +312,7 @@ def spec_yaml_block(spec: Dict[str, Any], managed: bool = True):
 
 def analysis_report(analysis, spec: Dict[str, Any]):
     if isinstance(analysis, PptxAnalysis):
-        return pptx_analysis_report(analysis)
+        return pptx_analysis_report(analysis, spec)
     rec = reconcile(analysis, spec.get("args") or [])
     cond_set = set(analysis.conditionals)
     # c.static_row, not c.field: these are read-only reports, not controls.
@@ -371,8 +376,9 @@ def _content_controls_table(analysis):
     return c.data_table(["Tag", "Kind", "Title", "Items", "Effect"], rows)
 
 
-def pptx_analysis_report(analysis: PptxAnalysis):
-    """What we found in a PowerPoint template: size, layouts, roles, theme."""
+def pptx_analysis_report(analysis: PptxAnalysis, spec: Optional[Dict[str, Any]] = None):
+    """What we found in a PowerPoint template: size, layouts, roles, theme,
+    and its ``{{name}}`` placeholders against the declared arguments."""
     rows = [
         Tr(
             Td(layout.name),
@@ -412,8 +418,29 @@ def pptx_analysis_report(analysis: PptxAnalysis):
     )
 
     items: List[Any] = [facts]
+    # What the builder fills for this spec: the footer default's tokens and,
+    # when the spec keeps them, the template slides' too.
+    placeholders = pptx_placeholders(analysis, spec)
+    if placeholders:
+        items.append(c.static_row("Detected placeholders", c.chips(placeholders)))
     for w in analysis.warnings:
         items.append(c.flash("⚠ " + w, "warn"))
+    args = (spec or {}).get("args") or []
+    rec = reconcile(dataclasses.replace(analysis, placeholders=placeholders), args)
+    if rec.missing_args:
+        items.append(c.flash("Placeholders with no argument (left as written in the "
+                             "deck): " + ", ".join(rec.missing_args), "warn"))
+    if rec.orphan_args:
+        items.append(c.flash("Args with no matching placeholder (they'll be ignored by "
+                             "the deck): " + ", ".join(rec.orphan_args), "warn"))
+    # canonical_type, not the kind's arg_types: "str" and "integer" are spellings
+    # the builder accepts, and only bool and list are left unpublished.
+    unsupported = [a.get("name") for a in args if isinstance(a, dict)
+                   and canonical_type(a.get("type")) is None]
+    if unsupported:
+        items.append(c.flash("A PowerPoint template cannot show bool or list "
+                             "arguments; these are not offered to the AI: "
+                             + ", ".join(map(str, unsupported)), "warn"))
     if rows:
         items.append(c.data_table(
             ["Layout", "Detected role", "Placeholders", "Footer"], rows))
@@ -493,9 +520,9 @@ def _pptx_edit_form(ctx, spec: Dict[str, Any], analysis: Optional[PptxAnalysis],
                     is_new: bool, csrf: str = ""):
     """The PowerPoint template form.
 
-    Deliberately not the argument editor. A presentation template declares no
-    arguments; what an admin needs to control is which layout plays each slide
-    role, and the deck-wide defaults.
+    Mostly about the design: which layout plays each slide role, and the
+    deck-wide defaults. Its arguments use the same editor as a Word
+    template's, offering only the types a deck can show.
     """
     from pptx_tools.layouts import ROLES
 
@@ -564,7 +591,56 @@ def _pptx_edit_form(ctx, spec: Dict[str, Any], analysis: Optional[PptxAnalysis],
     )
 
     return _form_shell(ctx, kind, spec, is_new, csrf, spec.get("pptx_path", ""),
-                       details, layouts, deck_defaults)
+                       details, _pptx_args_card(spec, analysis), layouts, deck_defaults)
+
+
+def _pptx_arg_rows(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
+    """Declared args first, then placeholders found in the file but not declared."""
+    types_offered = descriptor(KIND_PPTX).arg_types
+    rows = []
+    names = set()
+    for arg in spec.get("args") or []:
+        if isinstance(arg, dict):
+            canonical = canonical_type(arg.get("type"))
+            if canonical is None:
+                # A bool or list arg keeps its own type as an option, or the
+                # select would fall back to "string" and a save would publish
+                # an argument the report says is not offered.
+                types = types_offered + (str(arg.get("type")).lower(),)
+            else:
+                arg, types = {**arg, "type": canonical}, types_offered
+            rows.append(arg_row(arg, types=types))
+            names.add(arg.get("name"))
+    for name in pptx_placeholders(analysis, spec):
+        if name not in names:
+            rows.append(arg_row({"name": name, "type": "string", "required": True,
+                                 "description": ""}, types=types_offered))
+            names.add(name)
+    return rows
+
+
+def _pptx_args_card(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
+    """The argument editor, for the ``{{name}}`` placeholders of a deck."""
+    rows = _pptx_arg_rows(spec, analysis)
+    return c.card(
+        P("Placeholders like {{presenter}} in the template's layouts, slide master "
+          "or deck footer, filled by the presentation tool's template_args. We "
+          "pre-filled every placeholder found in the file. Most templates have "
+          "none — then leave this empty.", cls="muted"),
+        c.data_table(
+            [Th("Name", cls="col-name"), Th("Type", cls="col-type"),
+             Th("Required", cls="col-req"), Th("Default", cls="col-def"),
+             Th("Options", cls="col-opt"), Th("Description"), Th("", cls="col-x")],
+            rows,
+            cls="args-table", body_id="argrows",
+        ),
+        # "Add argument" clones this row rather than the page-wide one, so a
+        # new row offers only the types a deck can show.
+        Template(arg_row(types=descriptor(KIND_PPTX).arg_types), id="argrow-template"),
+        title="Arguments",
+        actions=[Button("+ Add argument", type="button", cls="btn btn-secondary btn-sm",
+                        onclick="adminAddArgRow()")],
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -575,7 +651,7 @@ def _pptx_edit_form(ctx, spec: Dict[str, Any], analysis: Optional[PptxAnalysis],
 def _authoring_help(kind: str):
     """How a template of this kind is authored, as a collapsible block."""
     d = descriptor(kind)
-    if not d.has_args:
+    if not d.own_tool:
         return _pptx_help()
     blocks = [
         P("Author your document in ", d.file_help,
@@ -599,9 +675,15 @@ def _pptx_help():
     return c.details_block(
         "How does this work?",
         P("A PowerPoint template is a ", c.chip("design"),
-          ", not a fill-in-the-blanks document. It has no placeholders and takes no "
-          "arguments: what it contributes is the slide master, the layouts, the theme "
+          " first: what it contributes is the slide master, the layouts, the theme "
           "fonts and the colour palette."),
+        P("It can also carry placeholders, the way a Word template does: type ",
+          c.chip("{{presenter}}"), " into a text box on a layout or the slide master "
+          "and declare it below as an argument. The presentation tool fills it from "
+          "its ", c.chip("template_args"), ". Use a plain text box: text inside a "
+          "layout's placeholders (title, footer, slide number) never reaches a "
+          "slide. For the footer, use the deck default's footer text, which takes "
+          "placeholders too.", cls="muted"),
         P("So this does not become a tool of its own, the way a Word template does. It "
           "becomes one more choice for the ", c.chip("template"),
           " argument of the presentation tool, alongside any others you register."),
@@ -828,7 +910,9 @@ def clone_page(ctx, kind: str, name: str, spec: Dict[str, Any],
     asset = spec.get(d.path_key) or "—"
     carried = ["Its description and every argument, with their types, "
                "defaults and descriptions."] if d.has_args else [
-        "Its description and deck defaults."]
+        "Its description."]
+    if not d.own_tool:
+        carried.append("Its layout choices and deck defaults.")
     carried.append(f"A copy of the source file ({asset}) under the new name — "
                    "a copy, so replacing one template's document never "
                    "changes the other's.")
@@ -889,7 +973,7 @@ def delete_page(ctx, kind: str, name: str, asset: Optional[str],
     d = descriptor(kind)
     removed = ["Its configuration (arguments, description, options)."]
     removed.append("The live MCP tool — the AI can no longer call it."
-                   if d.has_args else
+                   if d.own_tool else
                    "Its entry in the presentation tool's template list.")
 
     if not asset:

@@ -18,10 +18,13 @@ through the views.
 The split that drives most of the wording: a **docx or email** template is a
 parameterised document — it declares arguments and becomes an MCP tool of its
 own, so "live" means a tool is registered. A **pptx** template is a design —
-layouts, theme, aspect, no arguments — and becomes one more value for the
-``template`` argument of ``create_powerpoint_presentation``, so "live" means the
-registry has re-read it. :attr:`KindDescriptor.has_args` is the flag the views
-branch on where behaviour genuinely differs.
+layouts, theme, aspect — and becomes one more value for the ``template``
+argument of ``create_powerpoint_presentation``, so "live" means the registry
+has re-read it. It may declare arguments too (``{{name}}`` tokens in its
+layouts, passed as ``template_args``), in the same ``args`` shape and through
+the same editor. Two flags carry the difference:
+:attr:`KindDescriptor.has_args` (declares arguments — every kind) and
+:attr:`KindDescriptor.own_tool` (becomes a tool of its own — not pptx).
 """
 from __future__ import annotations
 
@@ -32,6 +35,9 @@ from admin.store import KIND_DOCX, KIND_EMAIL, KIND_PPTX, kind_meta
 
 # Argument types offered in the argument editor.
 ARG_TYPES = ("string", "int", "float", "bool", "list", "date")
+# The subset a PowerPoint template can show: no conditionals and no
+# multi-choice content controls there (pptx_tools.template_args).
+PPTX_ARG_TYPES = ("string", "int", "float", "date")
 
 # Every style-mapping key docx_tools.style_map recognises, grouped so the
 # editor stays scannable. Keep in step with style_map's _HEADING_KEYS /
@@ -91,7 +97,7 @@ class KindDescriptor:
     kind: str
     label: str                  # "Word"
     icon: str                   # "📝"
-    has_args: bool              # declares arguments and becomes a tool of its own
+    has_args: bool              # declares arguments (the args editor)
     name_label: str             # "Tool name" / "Template name"
     name_placeholder: str
     name_hint: str
@@ -107,6 +113,11 @@ class KindDescriptor:
     # Confirmation when the new version could not be built but the previous
     # one is still serving (#192). Empty for a kind with no live tool to keep.
     save_warn_kept: str = ""
+    # Becomes an MCP tool of its own. False for pptx: a presentation template
+    # is a value of create_powerpoint_presentation's 'template' argument.
+    own_tool: bool = True
+    # The types the argument editor offers for this kind.
+    arg_types: Tuple[str, ...] = ARG_TYPES
 
     # -- storage metadata, delegated so a view needs one lookup --------------
 
@@ -148,10 +159,11 @@ class KindDescriptor:
     def detail_cell(self, spec: Dict[str, Any]) -> str:
         """The middle column for *spec* in the template table.
 
-        Argument count where a kind has arguments; for a presentation template,
-        which declares none, what distinguishes one is whether it is the default.
+        Argument count for a kind that becomes a tool; for a presentation
+        template, what distinguishes one in the list is whether it is the
+        default.
         """
-        if self.has_args:
+        if self.own_tool:
             return str(len(spec.get("args") or []))
         return "★ default" if spec.get("default") else "—"
 
@@ -205,7 +217,9 @@ _PPTX = KindDescriptor(
     kind=KIND_PPTX,
     label="PowerPoint",
     icon="📊",
-    has_args=False,
+    has_args=True,
+    own_tool=False,
+    arg_types=PPTX_ARG_TYPES,
     name_label="Template name",
     name_placeholder="e.g. corporate_16_9",
     name_hint="Letters, digits and underscores — this is the value passed as the "

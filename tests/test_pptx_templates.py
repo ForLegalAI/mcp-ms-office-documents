@@ -815,3 +815,113 @@ class TestListingTool:
         entry = result.data["templates"][0]
         assert "layouts" not in entry and "roles" not in entry
         assert entry["name"] and entry["aspect"]
+
+
+# =============================================================================
+# Template arguments in the registry (pptx_tools.template_args)
+# =============================================================================
+
+def _with_layout_token(prs, text="{{presenter}}"):
+    """Put a text box carrying *text* on every layout."""
+    import copy
+    from pptx.util import Inches
+    scratch = prs.slides.add_slide(prs.slide_layouts[6])
+    box = scratch.shapes.add_textbox(Inches(1), Inches(6.6), Inches(6), Inches(0.5))
+    box.text_frame.text = text
+    for layout in prs.slide_layouts:
+        layout.shapes._spTree.append(copy.deepcopy(box._element))
+
+
+class TestTemplateArgsInTheRegistry:
+
+    def _load(self, registry, args):
+        make_template(registry["custom"] / "brand.pptx", _with_layout_token)
+        write_registry(registry["config"], [
+            {"name": "brand", "pptx_path": "brand.pptx", "args": args},
+        ])
+        return load_specs()[0]
+
+    def test_args_keep_words_shape_and_required_defaults_to_true(self, registry):
+        spec = self._load(registry, [
+            {"name": "presenter", "description": "Who presents"},
+            {"name": "level", "type": "integer", "required": False, "default": 2},
+            {"name": "tone", "enum": ["formal", "casual"]},
+        ])
+        assert spec.args == [
+            {"name": "presenter", "type": "string", "description": "Who presents",
+             "required": True},
+            {"name": "level", "type": "int", "description": "", "required": False,
+             "default": 2},
+            {"name": "tone", "type": "string", "description": "", "required": True,
+             "enum": ["formal", "casual"]},
+        ]
+        assert spec.summary()["args"] == spec.args
+
+    def test_unusable_args_are_left_out_and_logged(self, registry, caplog):
+        spec = self._load(registry, [
+            {"name": "flag", "type": "bool"},
+            {"name": "choices", "type": "list", "enum": ["a"]},
+            {"name": "bad-name"},
+            {"name": "presenter"},
+            {"name": "presenter", "type": "int"},
+            {"name": "odd", "type": "colour"},
+        ])
+        assert [a["name"] for a in spec.args] == ["presenter", "odd"]
+        assert spec.args[0]["type"] == "string" and spec.args[1]["type"] == "string"
+        log = caplog.text
+        assert "cannot show" in log and "invalid name" in log
+        assert "declared twice" in log and "unknown type" in log
+
+    def test_a_template_reached_without_naming_it_is_warned_about(self, registry, caplog):
+        """A call naming no template lands here; the admin hears it will get
+        blanks where required args have no default."""
+        self._load(registry, [{"name": "presenter"},
+                              {"name": "level", "required": False},
+                              {"name": "tone", "default": "formal"}])
+        assert ("brand is what a call naming no template gets (default, 16:9), "
+                "but it requires presenter with no default") in caplog.text
+
+    def test_a_call_naming_no_template_is_not_failed_by_its_required_args(self, registry):
+        """Plain calls worked before a template declared args, and still do:
+        the required argument is left blank and the caller is told (not an error)."""
+        self._load(registry, [{"name": "presenter", "description": "Who presents"}])
+        deck = PowerpointPresentation([{"type": "title", "title": "T"}], "16:9")
+        codes = {w.code: w.message for w in deck.warnings}
+        assert "template_arg_missing" in codes
+        assert "named no template" in codes["template_arg_missing"]
+        assert "presenter (Who presents)" in codes["template_arg_missing"]
+        layout_text = " ".join(s.text_frame.text for s in deck.presentation.slide_layouts[0].shapes
+                               if s.has_text_frame and not s.is_placeholder)
+        assert "{{presenter}}" not in layout_text
+
+    def test_a_named_template_still_enforces_its_required_args(self, registry):
+        self._load(registry, [{"name": "presenter"}])
+        with pytest.raises(ValueError, match="missing required argument"):
+            PowerpointPresentation([{"type": "title", "title": "T"}], "16:9", template="brand")
+
+    def test_a_stand_in_template_leaves_required_blank_but_checks_given_values(self, registry):
+        """Asking for a missing template falls back to the default: its own
+        required args are not the caller's fault, a bad value it gave is."""
+        self._load(registry, [{"name": "presenter"},
+                              {"name": "level", "type": "int", "required": False}])
+        deck = PowerpointPresentation([{"type": "title", "title": "T"}], "16:9", template="gone")
+        missing = next(w.message for w in deck.warnings if w.code == "template_arg_missing")
+        assert "'gone' is not registered" in missing and "presenter" in missing
+        with pytest.raises(ValueError) as caught:
+            PowerpointPresentation([{"type": "title", "title": "T"}], "16:9", template="gone",
+                                   template_args=[{"name": "level", "value": "many"}])
+        message = str(caught.value)
+        assert "'gone' is not registered" in message and "used 'brand'" in message
+        assert "'level' must be a whole number" in message
+
+    def test_legacy_slots_publish_no_args(self, registry):
+        assert all(spec.summary()["args"] == [] for spec in load_specs())
+
+    def test_the_scan_rides_on_the_registry_load_and_logs_once(self, registry, caplog):
+        spec = self._load(registry, [{"name": "orphan"}])
+        assert spec.scan.tokens == ["presenter"]
+        assert "tokens with no declared arg (left as written): presenter" in caplog.text
+        assert "args no token uses: orphan" in caplog.text
+        caplog.clear()
+        load_specs()   # unchanged: served from the cache, nothing logged again
+        assert "no declared arg" not in caplog.text

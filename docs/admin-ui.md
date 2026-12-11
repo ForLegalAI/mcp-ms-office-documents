@@ -192,9 +192,12 @@ style, which is the set a `styles:` directive can reference as `style:<Name>`.
 **PowerPoint templates work differently.** A Word or email template is a
 fill-in-the-blanks document: it declares arguments and becomes an MCP tool of
 its own. A PowerPoint template is a *design* — slide master, layouts, theme
-fonts and palette — with no placeholders and no arguments. It does not become a
-tool; it becomes one more value you can pass as the `template` argument of
-`create_powerpoint_presentation`. So its page looks different:
+fonts and palette. It does not become a tool; it becomes one more value you
+can pass as the `template` argument of `create_powerpoint_presentation`. It
+*may* still carry a few `{{placeholders}}` in text the template owns — a master
+or layout text box, a link, the footer default — filled from the tool's
+`template_args` parameter (see [templates.md](templates.md#arguments-placeholders-in-a-deck)).
+So its page looks different:
 
 - **Upload** a `.pptx` or a `.potx` (a designer's template file is taken as
   readily as a deck).
@@ -207,8 +210,15 @@ tool; it becomes one more value you can pass as the `template` argument of
   dropdowns are populated with the template's real layout names.
 - Set **deck defaults** — footer text, language, slide numbers — applied
   whenever a tool call does not set the same option.
+- **Arguments** — the analysis lists the **detected placeholders** and flags
+  the ones no argument declares (they stay as written in the deck) and
+  arguments no placeholder uses. The argument editor offers the types a deck
+  supports: string, int, float and date.
 - **Preview** builds a real six-slide sample deck through the template, using
-  the layout choices on screen *including ones you have not saved yet*.
+  the layout choices on screen *including ones you have not saved yet*, with
+  sample argument values; **Preview with my values…** lets you type your own.
+- Saving keeps the keys the form does not show — `defaults.table`,
+  `defaults.chart`, `notes` written by hand in the YAML survive an edit.
 - **Save** — the presentation tool can build on it immediately, no restart.
 
 The UI follows your system's **light or dark appearance** automatically, works

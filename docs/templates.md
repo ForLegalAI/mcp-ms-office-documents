@@ -120,6 +120,90 @@ writing YAML — see [Template Admin UI](admin-ui.md). It reports
 each layout's detected role and previews a sample deck through the template
 before you save.
 
+### Arguments: placeholders in a deck
+
+A deck can carry text that changes per presentation — the presenter's name on
+the title slide, a contact line in the corner of every slide. Type a
+placeholder such as `{{presenter}}` into a **text box** on a layout or the
+slide master, and declare it under `args`, exactly as a
+[dynamic Word template](#dynamic-word-docx-templates) declares its
+arguments:
+
+```yaml
+templates:
+  - name: corporate_16_9
+    pptx_path: corporate_16_9.pptx
+    args:
+      - name: presenter
+        type: string
+        description: Name of the presenter, with academic titles
+      - name: presenter_email
+        type: string
+        description: E-mail of the presenter
+        required: false
+    defaults:
+      footer_text: "{{presenter}} · ACME s.r.o."
+```
+
+`list_presentation_templates` reports each template's `args`, and the caller
+passes values in `create_powerpoint_presentation`'s `template_args`:
+
+```json
+"template_args": [
+  {"name": "presenter", "value": "Mgr. Jana Nováková"},
+  {"name": "presenter_email", "value": "jana.novakova@acme.cz"}
+]
+```
+
+The rules are Word's:
+
+- **Keys and types.** `name`, `type`, `description`, `required`, `default` and
+  `enum` mean what they mean for a Word template. A deck can show `string`,
+  `int`, `float`, `date` (ISO `YYYY-MM-DD`) and a choice from `enum`; `bool` and
+  `list` drive Word's conditionals and multi-choice controls, which a deck does
+  not have, so such an argument is not offered.
+- **Required by default.** An argument without `required:` is required. A call
+  that names the template and leaves out a required argument with no
+  `default`, gives a value of the wrong type, or a value over 500 characters
+  fails, and the error names every problem at once — including any name the
+  template does not declare (names are case-sensitive) and the optional
+  arguments the call did not give. On a call that succeeds, an undeclared name
+  is only reported as an info warning.
+- **A template the caller did not choose.** A call that names no template gets
+  the default (or the first template of its aspect ratio), and one that names
+  a template that is not registered gets a stand-in. Such a call never knew
+  about that template's arguments, so it is not failed for leaving out a
+  required one: the placeholder is left blank and the response carries a
+  `template_arg_missing` warning naming it. A bad value the call *did* give
+  still fails. The startup log names the templates this can happen to — give
+  their required arguments a `default` to avoid the blank.
+- **Optional and missing.** An optional argument the call leaves out takes its
+  `default`, or nothing. A blank value for an `int`, `float`, `date` or a
+  choice from `enum` counts as left out when the argument is optional or has
+  a `default`.
+- **Undeclared placeholders.** A placeholder with no declared argument stays as
+  written; the admin and the startup log point it out.
+- **Values.** Inline markdown works (`**bold**`, `*italic*`,
+  `[label](https://…)`) and a line break starts a new line. The value takes the
+  format the template gave the placeholder.
+
+Where placeholders are filled:
+
+| Place | Filled? |
+|-------|---------|
+| text boxes, groups and tables on layouts and the slide master | yes |
+| the template's own slides, when `strip_slides: false` | yes |
+| link targets, e.g. a `mailto:{{presenter_email}}` link | yes — the value is URL-encoded, and a link whose result is not http, https, mailto or tel is removed (its text stays) and reported; a link whose placeholder is left empty is removed quietly, its text kept |
+| `defaults.footer_text` | yes, as plain text |
+| the caller's own text and `footer_text` | no — the caller writes the value directly |
+| placeholders (title, footer, slide number boxes) on a layout | no — they never reach a slide; use a text box, or `defaults.footer_text` for the footer |
+| charts, SmartArt, the notes master | no |
+
+A template without `args` behaves exactly as before. The admin UI's
+PowerPoint form has the same argument editor as a Word template, pre-filled
+from the placeholders it finds in the file, and "Preview with my values…"
+shows the deck with yours.
+
 ## Dynamic Email Templates
 
 Create reusable, parameterized email layouts that your AI can fill in automatically.

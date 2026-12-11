@@ -26,8 +26,10 @@ has arguments to declare and "live" means the tool is registered. A pptx
 template is a *design* — layouts, theme, aspect — with no arguments at all; it
 becomes one more value for the ``template`` argument of the single
 ``create_powerpoint_presentation`` tool, and "live" means the template registry
-has re-read it. :attr:`admin.kinds.KindDescriptor.has_args` is the flag that
-distinguishes them.
+has re-read it. :attr:`admin.kinds.KindDescriptor.own_tool` is the flag that
+distinguishes them; a pptx template may still declare arguments
+(:attr:`~admin.kinds.KindDescriptor.has_args`), filled through the tool's
+``template_args``.
 """
 from __future__ import annotations
 
@@ -35,6 +37,7 @@ import hashlib
 import json
 import logging
 import secrets
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -49,7 +52,9 @@ from admin import auth, base_templates, views
 from admin import assets as asset_index
 from admin.analysis import analyze, is_unusable
 from admin.components import head_tags
-from admin.forms import build_spec, carried_spec, checked, parse_style_mapping
+from admin.forms import (
+    build_spec, carried_spec, carry_unedited, checked, parse_style_mapping,
+)
 from admin.kinds import (
     KINDS, content_disposition, descriptor, is_kind, media_type,
 )
@@ -354,8 +359,8 @@ class AdminContext:
         tools = [self._tool_fact(name, origin="static") for name in s.tools]
         # A docx or email template is a tool of its own and belongs in the
         # same list; a pptx template is not, so it is counted as a template
-        # and nothing else. descriptor().has_args is the distinction.
-        if s.kind and descriptor(s.kind).has_args:
+        # and nothing else. descriptor().own_tool is the distinction.
+        if s.kind and descriptor(s.kind).own_tool:
             for spec, origin in specs:
                 name = spec.get("name")
                 tools.append(self._tool_fact(
@@ -1028,7 +1033,7 @@ def build_admin_app(mcp, config: Config) -> FastHTML:
         spec: Dict[str, Any] = {"name": name, "description": "", d.path_key: filename}
         if d.has_args:
             spec["args"] = []
-        else:
+        if not d.own_tool:
             spec["strip_slides"] = True
         return views.configure_page(ctx, kind, name, filename, analysis, spec, csrf)
 
@@ -1226,6 +1231,9 @@ def build_admin_app(mcp, config: Config) -> FastHTML:
             # would silently switch a disabled template back on.
             if stored is not None and not is_enabled(stored):
                 spec["enabled"] = False
+            # Likewise every key the form has no control for, such as a
+            # pptx template's hand-written defaults.table: carried, not dropped.
+            spec = carry_unedited(kind, spec, stored)
 
             renamed = stored is not None and previous != spec["name"]
             if renamed:
@@ -1297,18 +1305,30 @@ def build_admin_app(mcp, config: Config) -> FastHTML:
         if kind == KIND_PPTX:
             # Rendered from the file on disk, not from bytes: open_template needs
             # a path to fall back to its .potx rewrite.
+            # "Preview with my values…" posts the admin's own; plain Preview
+            # samples them, as it does for a Word template.
+            values = (values_from_form(form, spec.get("args") or [], [])
+                      if has_submitted_values(form) else None)
             try:
-                out, warnings = render_pptx_preview(ctx.store.asset_path(kind, asset), spec)
+                out, warnings = render_pptx_preview(ctx.store.asset_path(kind, asset), spec,
+                                                    values=values)
             except Exception as e:
                 logger.exception("[admin] pptx preview failed")
-                return HTMLResponse(f"<p>Could not build a preview: {e}</p>", status_code=400)
+                # Escaped: the message repeats the admin's own values
+                # ("got '<b>…'"), which must not become markup.
+                return HTMLResponse(f"<p>Could not build a preview: {html_escape(str(e))}</p>",
+                                    status_code=400)
             headers = {
                 "Content-Disposition": f'attachment; filename="{spec["name"]}_preview.pptx"',
             }
             if warnings:
                 # Surfaced in a header because the response body is the deck
                 # itself; the same warnings reach the model on a real call.
-                headers["X-Preview-Warnings"] = " | ".join(warnings)[:900]
+                # ASCII only: Starlette encodes headers as latin-1, so a Czech
+                # layout name or value ("ř") failed the response with a 500,
+                # and a latin-1 byte ("í") is still not portable to clients.
+                headers["X-Preview-Warnings"] = (
+                    " | ".join(warnings)[:900].encode("ascii", "replace").decode("ascii"))
             return Response(
                 content=out,
                 media_type=(

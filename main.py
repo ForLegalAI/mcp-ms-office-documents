@@ -6,7 +6,7 @@ from pydantic import Field
 from xlsx_tools import _markdown_to_excel_buffer
 from docx_tools import _markdown_to_word_buffer
 from docx_tools.dynamic_docx_tools import register_docx_template_tools_from_yaml
-from pptx_tools import _create_presentation_buffer, SlidesInput
+from pptx_tools import _create_presentation_buffer, SlidesInput, TemplateArgsInput
 from pptx_tools.templates import load_specs as load_template_specs, validate_templates
 from email_tools import _create_eml_buffer
 from email_tools.dynamic_email_tools import register_email_template_tools_from_yaml
@@ -420,7 +420,8 @@ async def create_powerpoint_presentation(
     footer_text: Annotated[Optional[str], Field(description="Footer text displayed on every slide (e.g., company name, confidentiality notice).", default=None)] = None,
     show_slide_numbers: Annotated[bool, Field(description="Show slide numbers on every slide.", default=False)] = False,
     language: Annotated[Optional[str], Field(description="Language tag for proofing in PowerPoint (e.g. 'cs-CZ' for Czech, 'en-US' for English, 'de-DE' for German). Set this when the deck is not in the template's own language, otherwise every word is flagged as a misspelling. Applies to slide text, table cells and speaker notes; text inside a chart (its title, axis titles and category labels) keeps the viewer's own proofing language.", default=None)] = None,
-    template: Annotated[Optional[str], Field(description="Name of a registered template to build on. Call list_presentation_templates to see what is available, along with each one's aspect ratio and layout names. Overrides 'format'. Omit to use the default template for the requested aspect ratio.", default=None)] = None,
+    template: Annotated[Optional[str], Field(description="Name of a registered template to build on. Call list_presentation_templates to see what is available, along with each one's aspect ratio, layout names and the arguments it takes ('args'). Overrides 'format'. Omit to use the default template for the requested aspect ratio.", default=None)] = None,
+    template_args: Annotated[TemplateArgsInput, Field(description="Values for the template's own arguments — text the template itself shows, such as a client name in the slide footer. Each template declares its own: call list_presentation_templates and use the exact 'name' of each entry in its 'args' (with its type, description, required and default) — never guess a name. Pass them as [{\"name\": \"<arg name>\", \"value\": \"...\"}]. Give every required argument; give an optional one only when the user supplied or clearly implied its value, otherwise leave it out so the template's default applies. Dates are YYYY-MM-DD. When you name the template, a missing required value fails the call; an invalid value always does, and the error names every problem. Values take inline markdown like other text. Omit when the template declares no args.", default=[])] = [],
     file_name: Annotated[Optional[str], Field(description="Custom filename for the output file (without extension). If not provided, a unique identifier will be used.", default=None)] = None,
     add_unique_prefix: Annotated[Optional[bool], Field(description="If true, adds 8-char UUID prefix to filename for uniqueness. If not set, defaults to True for traditional storage backends (LOCAL/S3/GCS/AZURE/MINIO) and False for LibreChat.", default=None)] = None,
 ) -> Union[str, dict]:
@@ -446,6 +447,7 @@ async def create_powerpoint_presentation(
             show_slide_numbers=show_slide_numbers,
             language=language,
             template=template,
+            template_args=template_args,
         )
 
         # Upload and format response (handles both LIBRECHAT and traditional backends)
@@ -477,7 +479,7 @@ async def create_powerpoint_presentation(
 
 @mcp.tool(
     name="list_presentation_templates",
-    description="Lists the PowerPoint templates this server can build on, with their aspect ratio and, on request, each layout's detected slide role, the roles nothing covers, and the slide area kept clear of template decoration.",
+    description="Lists the PowerPoint templates this server can build on, with their aspect ratio, the arguments each takes ('args', passed as create_powerpoint_presentation's template_args) and, on request, each layout's detected slide role, the roles nothing covers, and the slide area kept clear of template decoration.",
     tags={"powerpoint", "presentation", "templates"},
     annotations={"title": "PowerPoint Template Lister", "readOnlyHint": True},
 )
@@ -490,7 +492,9 @@ async def list_presentation_templates(
     name a layout it has no way to discover.
 
     Returns:
-        A dict with 'templates' (name, description, aspect, default) and, when
+        A dict with 'templates' (name, description, aspect, default, file and
+        'args' — the template's declared arguments in the Word template
+        shape: name, type, description, required, default, enum) and, when
         include_layouts is set, each template's layouts with the role each one
         was detected as, the resolved role -> layout mapping, the roles no
         layout provides, and its content area — the rectangle inside the
