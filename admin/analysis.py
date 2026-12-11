@@ -237,6 +237,11 @@ class PptxAnalysis:
     placeholders: List[str] = field(default_factory=list)
     conditionals: List[str] = field(default_factory=list)
     content_controls: List[Dict[str, Any]] = field(default_factory=list)
+    #: Tokens found only on the template's own slides, which the builder
+    #: fills only when the spec keeps them (``strip_slides: false``). The
+    #: analysis is made without the spec, so the views decide
+    #: (:func:`pptx_placeholders`).
+    slide_placeholders: List[str] = field(default_factory=list)
 
     @property
     def layout_names(self) -> List[str]:
@@ -344,10 +349,15 @@ def analyze_pptx(data: bytes) -> PptxAnalysis:
         _read_content_area(analysis, presentation)
         try:
             scan = scan_template(presentation)
+            kept = scan_template(presentation, keep_slides=True)
         except Exception as e:  # pragma: no cover - a template the scan cannot walk
-            analysis.warnings.append(f"Could not look for {{{{placeholders}}}}: {e}")
+            # Not "Could not …": is_unusable() reads that as a file that cannot
+            # be installed, and the builder never runs this scan.
+            analysis.warnings.append(f"The {{{{placeholders}}}} in this file were not "
+                                     f"listed, because the scan failed: {e}")
         else:
             analysis.placeholders = list(scan.tokens)
+            analysis.slide_placeholders = [t for t in kept.tokens if t not in scan.tokens]
             # Missing and orphan args are reconcile()'s job, against the args
             # on screen; these are the findings that need no args to state.
             analysis.warnings.extend(scan.issues(None))
@@ -587,6 +597,26 @@ class Reconciliation:
 def _bound_controls(analysis: Analysis) -> List[Dict[str, Any]]:
     """Tagged controls of a kind the renderer fills."""
     return [cc for cc in analysis.content_controls if cc.get("name") and cc.get("supported")]
+
+
+def pptx_placeholders(analysis: Optional["PptxAnalysis"],
+                      spec: Optional[Dict[str, Any]]) -> List[str]:
+    """The tokens the builder fills for *spec* on the analysed file.
+
+    The file's own (masters and layouts), its slides' when the spec keeps
+    them, and the spec's ``defaults.footer_text``, which takes tokens too.
+    """
+    from template_tokens import find_tokens
+
+    spec = spec or {}
+    found: List[str] = list(analysis.placeholders) if analysis else []
+    if analysis and not spec.get("strip_slides", True):
+        found += [t for t in analysis.slide_placeholders if t not in found]
+    defaults = spec.get("defaults")
+    footer = defaults.get("footer_text") if isinstance(defaults, dict) else None
+    if footer:
+        found += [t for t in find_tokens(str(footer)) if t not in found]
+    return found
 
 
 def reconcile(analysis: Analysis, args: List[Dict[str, Any]]) -> Reconciliation:

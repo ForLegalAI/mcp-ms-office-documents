@@ -253,7 +253,10 @@ class PowerpointPresentation(SlideHelpers):
             )
         self._template_control_chars = resolved.control_chars
         self._template_values = resolved.values
-        given = {pair["name"] for pair in pairs or []}
+        # A blank value the caller sent takes the default, which is the
+        # template author's text, not the caller's: it is not reported as theirs.
+        given = {pair["name"] for pair in pairs or []
+                 if pair.get("value") is not None and str(pair["value"]).strip()}
         self._template_caller_values = [value for key, value in resolved.values.items()
                                         if key in given]
         refused = apply_template_args(

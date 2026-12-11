@@ -295,9 +295,15 @@ def load_specs(force: bool = False) -> List[TemplateSpec]:
             try:
                 presentation = open_template(spec.path)
                 spec.aspect = aspect_of(presentation)
-                spec.scan = scan_template(presentation, keep_slides=not spec.strip_slides)
             except Exception as e:
                 logger.error("[pptx-templates] %s: could not open %s: %s", spec.name, spec.path.name, e)
+                continue
+            try:
+                spec.scan = scan_template(presentation, keep_slides=not spec.strip_slides,
+                                          footer_text=spec.defaults.get("footer_text"))
+            except Exception as e:
+                logger.error("[pptx-templates] %s: could not look for {{name}} tokens in %s: %s",
+                             spec.name, spec.path.name, e)
                 continue
             for issue in spec.scan.issues(spec.args):
                 logger.warning("[pptx-templates] %s: %s", spec.name, issue)

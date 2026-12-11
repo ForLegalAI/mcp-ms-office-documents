@@ -325,3 +325,17 @@ class TestTemplateArgsParameter:
         assert adapter.validate_python(None) == []
         with pytest.raises(ValueError, match="list of"):
             adapter.validate_python(["a"])
+
+    def test_json_text_is_read_as_the_slides_parameter_reads_it(self):
+        """Some clients send a nested array as its JSON text."""
+        from pydantic import TypeAdapter
+        from pptx_tools.template_args import TemplateArgsInput
+
+        adapter = TypeAdapter(TemplateArgsInput)
+        assert adapter.validate_python('[{"name": "a", "value": "1"}]') == [
+            {"name": "a", "value": "1"}]
+        assert adapter.validate_python('{"a": "1"}') == [{"name": "a", "value": "1"}]
+        with pytest.raises(ValueError, match="does not parse"):
+            adapter.validate_python('[{"name": "a", ')
+        with pytest.raises(ValueError, match="list of"):
+            adapter.validate_python("a=1")

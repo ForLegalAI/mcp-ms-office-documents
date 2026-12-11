@@ -9,6 +9,7 @@ only differ in wording, the wording comes from
 """
 from __future__ import annotations
 
+import dataclasses
 from typing import Any, Dict, List, Optional
 
 from fasthtml.common import (
@@ -17,8 +18,10 @@ from fasthtml.common import (
 )
 
 from admin import components as c
-from admin.analysis import Analysis, PptxAnalysis, propose_args_from_controls, reconcile
-from admin.kinds import ARG_TYPES, PPTX_ARG_TYPES, STYLE_GROUPS, descriptor
+from admin.analysis import (
+    Analysis, PptxAnalysis, pptx_placeholders, propose_args_from_controls, reconcile,
+)
+from admin.kinds import ARG_TYPES, STYLE_GROUPS, descriptor
 from admin.sections import section_for_kind
 from admin.store import KIND_DOCX, KIND_PPTX
 from admin.views.shell import back_link, form_actions, kind_page, name_field
@@ -415,19 +418,22 @@ def pptx_analysis_report(analysis: PptxAnalysis, spec: Optional[Dict[str, Any]] 
     )
 
     items: List[Any] = [facts]
-    if analysis.placeholders:
-        items.append(c.static_row("Detected placeholders", c.chips(analysis.placeholders)))
+    # What the builder fills for this spec: the footer default's tokens and,
+    # when the spec keeps them, the template slides' too.
+    placeholders = pptx_placeholders(analysis, spec)
+    if placeholders:
+        items.append(c.static_row("Detected placeholders", c.chips(placeholders)))
     for w in analysis.warnings:
         items.append(c.flash("⚠ " + w, "warn"))
     args = (spec or {}).get("args") or []
-    rec = reconcile(analysis, args)
+    rec = reconcile(dataclasses.replace(analysis, placeholders=placeholders), args)
     if rec.missing_args:
         items.append(c.flash("Placeholders with no argument (left as written in the "
                              "deck): " + ", ".join(rec.missing_args), "warn"))
     if rec.orphan_args:
         items.append(c.flash("Args with no matching placeholder (they'll be ignored by "
                              "the deck): " + ", ".join(rec.orphan_args), "warn"))
-    # canonical_type, not PPTX_ARG_TYPES: "str" and "integer" are spellings
+    # canonical_type, not the kind's arg_types: "str" and "integer" are spellings
     # the builder accepts, and only bool and list are left unpublished.
     unsupported = [a.get("name") for a in args if isinstance(a, dict)
                    and canonical_type(a.get("type")) is None]
@@ -590,6 +596,7 @@ def _pptx_edit_form(ctx, spec: Dict[str, Any], analysis: Optional[PptxAnalysis],
 
 def _pptx_arg_rows(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
     """Declared args first, then placeholders found in the file but not declared."""
+    types_offered = descriptor(KIND_PPTX).arg_types
     rows = []
     names = set()
     for arg in spec.get("args") or []:
@@ -599,15 +606,15 @@ def _pptx_arg_rows(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
                 # A bool or list arg keeps its own type as an option, or the
                 # select would fall back to "string" and a save would publish
                 # an argument the report says is not offered.
-                types = PPTX_ARG_TYPES + (str(arg.get("type")).lower(),)
+                types = types_offered + (str(arg.get("type")).lower(),)
             else:
-                arg, types = {**arg, "type": canonical}, PPTX_ARG_TYPES
+                arg, types = {**arg, "type": canonical}, types_offered
             rows.append(arg_row(arg, types=types))
             names.add(arg.get("name"))
-    for name in (analysis.placeholders if analysis else []):
+    for name in pptx_placeholders(analysis, spec):
         if name not in names:
             rows.append(arg_row({"name": name, "type": "string", "required": True,
-                                 "description": ""}, types=PPTX_ARG_TYPES))
+                                 "description": ""}, types=types_offered))
             names.add(name)
     return rows
 
@@ -629,7 +636,7 @@ def _pptx_args_card(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
         ),
         # "Add argument" clones this row rather than the page-wide one, so a
         # new row offers only the types a deck can show.
-        Template(arg_row(types=PPTX_ARG_TYPES), id="argrow-template"),
+        Template(arg_row(types=descriptor(KIND_PPTX).arg_types), id="argrow-template"),
         title="Arguments",
         actions=[Button("+ Add argument", type="button", cls="btn btn-secondary btn-sm",
                         onclick="adminAddArgRow()")],
@@ -904,7 +911,7 @@ def clone_page(ctx, kind: str, name: str, spec: Dict[str, Any],
     carried = ["Its description and every argument, with their types, "
                "defaults and descriptions."] if d.has_args else [
         "Its description."]
-    if kind == KIND_PPTX:
+    if not d.own_tool:
         carried.append("Its layout choices and deck defaults.")
     carried.append(f"A copy of the source file ({asset}) under the new name — "
                    "a copy, so replacing one template's document never "

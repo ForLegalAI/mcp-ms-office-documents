@@ -178,8 +178,9 @@ The rules are Word's:
   still fails. The startup log names the templates this can happen to — give
   their required arguments a `default` to avoid the blank.
 - **Optional and missing.** An optional argument the call leaves out takes its
-  `default`, or nothing. A blank value for an optional `int`, `float` or
-  `date` counts as left out.
+  `default`, or nothing. A blank value for an `int`, `float`, `date` or a
+  choice from `enum` counts as left out when the argument is optional or has
+  a `default`.
 - **Undeclared placeholders.** A placeholder with no declared argument stays as
   written; the admin and the startup log point it out.
 - **Values.** Inline markdown works (`**bold**`, `*italic*`,

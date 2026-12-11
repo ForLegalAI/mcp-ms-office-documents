@@ -406,6 +406,20 @@ class TestValues:
         with pytest.raises(ValueError, match="'count' must be a whole number"):
             ta.resolve_values(required, [{"name": "count", "value": ""}], "tpl")
 
+    def test_a_blank_choice_or_a_blank_value_with_a_default_is_not_set(self):
+        """Blank means unset for an enum, and for an argument with a default
+        even when it is (by default) required."""
+        args = [{"name": "mark", "type": "string", "description": "", "required": False,
+                 "enum": ["A", "B"]},
+                {"name": "level", "type": "string", "description": "", "required": True,
+                 "enum": ["Public", "Internal"], "default": "Internal"},
+                {"name": "count", "type": "int", "description": "", "required": True,
+                 "default": 7}]
+        resolved = ta.resolve_values(args, [{"name": "mark", "value": ""},
+                                            {"name": "level", "value": " "},
+                                            {"name": "count", "value": ""}], "tpl")
+        assert resolved.values == {"mark": "", "level": "Internal", "count": "7"}
+
     def test_a_failed_call_names_the_undeclared_names_too(self):
         """A misspelt name is usually why a required one is missing; the
         error is the caller's one chance to see it."""
@@ -607,6 +621,15 @@ class TestScan:
         assert "{{ typo }}" in issues
         assert "{{#if x}}" in issues
         assert all("declared" not in line for line in scan.issues(None))
+
+    def test_an_arg_used_only_in_the_footer_default_is_not_an_orphan(self, tmp_path):
+        """The builder fills defaults.footer_text, so the scan reads it too."""
+        path = TemplateBuilder().on_layouts(["{{presenter}}"]).save(tmp_path / "t.pptx")
+        scan = ta.scan_template(open_template(path), footer_text="{{email}} · {{ typo }}")
+        assert scan.tokens == ["email", "presenter"]
+        issues = " | ".join(scan.issues([PRESENTER, EMAIL]))
+        assert "args no token uses" not in issues
+        assert "{{ typo }}" in issues
 
 
 # =============================================================================

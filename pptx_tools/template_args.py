@@ -39,6 +39,7 @@ from __future__ import annotations
 
 import copy
 import datetime
+import json
 import logging
 import math
 import re
@@ -192,6 +193,22 @@ def to_pairs(value: Any) -> Optional[List[Dict[str, Any]]]:
     """
     if value is None:
         return None
+    if isinstance(value, str):
+        # Some clients send a nested array as its JSON text, as they do the
+        # slides parameter; read it the way the slides parameter does.
+        text = value.strip()
+        if not text:
+            return None
+        if not text.startswith(("[", "{")):
+            raise ValueError(
+                "template_args must be a list of {\"name\": ..., \"value\": ...} objects.")
+        try:
+            value = json.loads(text)
+        except ValueError as exc:
+            raise ValueError(
+                "template_args was sent as a string that starts like JSON but does not "
+                f"parse ({exc}). Send a list of {{\"name\": ..., \"value\": ...}} objects."
+            ) from exc
     if isinstance(value, dict):
         return [{"name": str(k), "value": v} for k, v in value.items()]
     if isinstance(value, (list, tuple)):
@@ -310,10 +327,13 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
         text = normalize_newlines(str(raw))
         text, removed = clean_control_chars(text)
         result.control_chars += removed
-        if not text.strip() and arg["type"] != "string" and not arg.get("required", True):
-            # A blank int/float/date for an optional argument means "not set"
-            # — the schema publishes every value as a string — and takes the
-            # default below, rather than failing as "not a number".
+        if not text.strip() and (arg["type"] != "string" or arg.get("enum")) \
+                and (not arg.get("required", True) or "default" in arg):
+            # A blank int/float/date, or a blank choice, for an argument that
+            # can be left out (optional, or with a default) means "not set" —
+            # the schema publishes every value as a string — and takes the
+            # default below, rather than failing as "not a number" or "must be
+            # one of".
             blank.add(name)
             continue
         if len(text) > MAX_VALUE_LENGTH:
@@ -483,9 +503,20 @@ def _add(target: List[str], items) -> None:
             target.append(item)
 
 
-def scan_template(presentation, keep_slides: bool = False) -> TemplateScan:
-    """Find the tokens of an opened template, as the builder would fill them."""
+def scan_template(presentation, keep_slides: bool = False,
+                  footer_text: Optional[str] = None) -> TemplateScan:
+    """Find the tokens of an opened template, as the builder would fill them.
+
+    *footer_text* is the spec's ``defaults.footer_text``, which the builder
+    fills too: without it an argument used only in the footer would read as
+    one no token uses.
+    """
     scan = TemplateScan()
+    if footer_text:
+        footer = str(footer_text)
+        _add(scan.tokens, find_tokens(footer))
+        _add(scan.near_misses, find_near_misses(footer))
+        _add(scan.conditionals, find_conditional_markers(footer))
     for owner, shapes, skip in _sources(presentation, keep_slides):
         for frame in _iter_text_frames(shapes, skip):
             for paragraph in frame.paragraphs:

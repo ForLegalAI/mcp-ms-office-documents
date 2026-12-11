@@ -712,6 +712,38 @@ class TestPptxArguments:
         assert "Placeholders with no argument" in html and "presenter" in html
         assert "Args with no matching placeholder" in html and "speaker" in html
 
+    def test_footer_and_kept_slide_tokens_are_not_orphans(self, admin_client):
+        """The builder fills defaults.footer_text and, with strip_slides off,
+        the template's own slides; the report must not call those args unused."""
+        client, _cfg, custom, _mcp = admin_client
+        data = _pptx_with_token()
+        prs = PptxReader(io.BytesIO(data))
+        prs.slides[0].shapes[0].text_frame.text = "{{client}}"
+        buffer = io.BytesIO()
+        prs.save(buffer)
+        (custom / "brand.pptx").write_bytes(buffer.getvalue())
+        _post(client, "/admin/pptx/save", data={
+            "name": "brand", "asset_filename": "brand.pptx",
+            "default_footer_text": "{{email}} · ACME",
+            "arg_name": ["presenter", "email", "client"],
+            "arg_type": ["string"] * 3, "arg_required": ["true"] * 3,
+            "arg_default": [""] * 3, "arg_enum": [""] * 3, "arg_desc": [""] * 3})
+        html = client.get("/admin/pptx/brand/edit").text
+        assert "Args with no matching placeholder" not in html
+        assert "Placeholders with no argument" not in html
+
+    def test_a_failed_placeholder_scan_does_not_refuse_the_upload(self, monkeypatch):
+        """is_unusable() reads "Could not …" as fatal; the builder never scans."""
+        from admin.analysis import is_unusable
+        from pptx_tools import template_args
+
+        def boom(*_a, **_k):
+            raise RuntimeError("odd part")
+        monkeypatch.setattr(template_args, "scan_template", boom)
+        analysis = analyze_pptx(_pptx_with_token())
+        assert any("odd part" in w for w in analysis.warnings)
+        assert is_unusable(analysis) is None
+
     def test_it_is_still_a_template_not_a_tool(self, admin_client):
         client, _cfg, custom, mcp = admin_client
         (custom / "brand.pptx").write_bytes(_pptx_with_token())

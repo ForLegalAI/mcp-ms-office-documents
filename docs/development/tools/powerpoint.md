@@ -208,7 +208,9 @@ Word's rules on purpose: `required` defaults to true, a missing optional
 argument without a `default` becomes `""`, a token nobody declared stays as
 written, and a value is text with inline markdown in the format of the token
 it replaces. What differs is how the values arrive — one tool for every deck,
-so a list of `{name, value}` rather than typed fields — and that the server
+so a list of `{name, value}` rather than typed fields (`to_pairs()` also
+takes a plain map, or either as JSON text, as the slides parameter takes a
+JSON string) — and that the server
 checks them itself: `resolve_values()` normalises newlines
 (`inline_markdown.normalize_newlines()`, as Word does), removes control
 characters, applies the 500-character cap and coerces by the declared type,
@@ -270,9 +272,17 @@ because the footer is written without inline rendering.
 `scan_template()` finds the tokens the builder would fill, plus what an
 author should hear about: tokens in placeholders, near misses (`{{ name }}`,
 a token crossing a line break), Word's conditional markers, and `{{` inside
-a chart or SmartArt part. `load_specs()` runs it on the open it already
+a chart or SmartArt part. It takes the spec's `defaults.footer_text` too,
+since the builder fills that, so an argument used only in the footer is not
+reported as one no token uses. `load_specs()` runs it on the open it already
 does for the aspect ratio and logs its findings once per registry change;
-`TemplateSpec.summary()` publishes `args`; the admin analysis reuses it.
+`TemplateSpec.summary()` publishes `args`; the admin analysis reuses it. The
+admin analyses a file before it has a spec, so it records the template
+slides' tokens apart (`PptxAnalysis.slide_placeholders`) and
+`admin.analysis.pptx_placeholders()` adds them, and the footer default's, for
+the spec on screen. A scan failure in the admin is an observation, not a
+"Could not …" warning, which `is_unusable()` would read as a file that cannot
+be installed.
 Specs are cached and shared across worker threads, so a build never writes
 resolved values into `spec.args` or `spec.defaults`.
 
@@ -646,7 +656,7 @@ Both are reported.
 | A new layout role | `layouts.py` (`ROLE_*`, `ROLES`, `ROLE_FALLBACK_INDEX`, `classify_layout()`) | Keep classification conservative; returning `None` is better than a confident wrong pick |
 | A new template default | `templates._spec_from_yaml()` passes `defaults` through; read it in the builder with `_setting()` | Coerce booleans and numbers, since YAML bypasses the slide schema |
 | A new inline span | `inline_markdown.py` (grammar) and `inline_formatting._segments()` (a field on `InlineSegment`), then `_add_segment_run()` and `template_args._write_value()` | Shared with Word; gate it with a `build_inline_pattern()` flag if only one renderer can draw it |
-| A new argument type | `template_args._TYPES` and `_coerce()`, `admin/kinds.PPTX_ARG_TYPES` | Show what Word would show for the same type: `str()` of the coerced value |
+| A new argument type | `template_args._TYPES` and `_coerce()`, `admin/kinds.PPTX_ARG_TYPES` (published as the pptx kind's `arg_types`) | Show what Word would show for the same type: `str()` of the coerced value |
 
 ## Invariants and gotchas
 
