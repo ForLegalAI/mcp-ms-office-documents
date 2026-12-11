@@ -150,6 +150,9 @@ backend → URL string or LibreChat artifact dict. Details:
   and the grammar in `template_tokens.py`. Never substitute into caller text,
   and never write a value back into the shared `TemplateSpec`: values belong to
   one build. All value problems are collected into one `ValueError`.
+  Required arguments are enforced only when the caller named the template and
+  got it; on an implicit default or a stand-in a missing one is left blank and
+  reported (`template_arg_missing`), so a plain call never starts failing.
 - Retarget a link with `part.relate_to()` and drop the old relationship with
   `template_args._release()`, which drops it only once nothing references it —
   never `drop_rel()`, which drops a relationship still in use by a second link.

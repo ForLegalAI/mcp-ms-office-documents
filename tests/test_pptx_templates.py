@@ -872,13 +872,47 @@ class TestTemplateArgsInTheRegistry:
         assert "cannot show" in log and "invalid name" in log
         assert "declared twice" in log and "unknown type" in log
 
-    def test_a_default_template_with_required_args_is_warned_about(self, registry, caplog):
-        """A call naming no template lands on the default, and would fail."""
+    def test_a_template_reached_without_naming_it_is_warned_about(self, registry, caplog):
+        """A call naming no template lands here; the admin hears it will get
+        blanks where required args have no default."""
         self._load(registry, [{"name": "presenter"},
                               {"name": "level", "required": False},
                               {"name": "tone", "default": "formal"}])
-        assert "brand is the default template but requires presenter with no default" \
-            in caplog.text
+        assert ("brand is what a call naming no template gets (default, 16:9), "
+                "but it requires presenter with no default") in caplog.text
+
+    def test_a_call_naming_no_template_is_not_failed_by_its_required_args(self, registry):
+        """Plain calls worked before a template declared args, and still do:
+        the required argument is left blank and the caller is told (not an error)."""
+        self._load(registry, [{"name": "presenter", "description": "Who presents"}])
+        deck = PowerpointPresentation([{"type": "title", "title": "T"}], "16:9")
+        codes = {w.code: w.message for w in deck.warnings}
+        assert "template_arg_missing" in codes
+        assert "named no template" in codes["template_arg_missing"]
+        assert "presenter (Who presents)" in codes["template_arg_missing"]
+        layout_text = " ".join(s.text_frame.text for s in deck.presentation.slide_layouts[0].shapes
+                               if s.has_text_frame and not s.is_placeholder)
+        assert "{{presenter}}" not in layout_text
+
+    def test_a_named_template_still_enforces_its_required_args(self, registry):
+        self._load(registry, [{"name": "presenter"}])
+        with pytest.raises(ValueError, match="missing required argument"):
+            PowerpointPresentation([{"type": "title", "title": "T"}], "16:9", template="brand")
+
+    def test_a_stand_in_template_leaves_required_blank_but_checks_given_values(self, registry):
+        """Asking for a missing template falls back to the default: its own
+        required args are not the caller's fault, a bad value it gave is."""
+        self._load(registry, [{"name": "presenter"},
+                              {"name": "level", "type": "int", "required": False}])
+        deck = PowerpointPresentation([{"type": "title", "title": "T"}], "16:9", template="gone")
+        missing = next(w.message for w in deck.warnings if w.code == "template_arg_missing")
+        assert "'gone' is not registered" in missing and "presenter" in missing
+        with pytest.raises(ValueError) as caught:
+            PowerpointPresentation([{"type": "title", "title": "T"}], "16:9", template="gone",
+                                   template_args=[{"name": "level", "value": "many"}])
+        message = str(caught.value)
+        assert "'gone' is not registered" in message and "used 'brand'" in message
+        assert "'level' must be a whole number" in message
 
     def test_legacy_slots_publish_no_args(self, registry):
         assert all(spec.summary()["args"] == [] for spec in load_specs())

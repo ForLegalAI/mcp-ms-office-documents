@@ -120,6 +120,10 @@ class PowerpointPresentation(SlideHelpers):
         )
 
         self.spec = None
+        self._template_note: Optional[str] = None
+        # Whether the caller chose this template: named it and got it, or the
+        # preview passed it in. Required arguments are enforced only then.
+        self._template_chosen = template_spec is not None or bool(template)
         self.presentation = self._create_presentation(format, template, template_spec)
         # Template arguments are written into the masters and layouts before
         # anything reads them, so every slide built on a layout inherits the
@@ -224,13 +228,28 @@ class PowerpointPresentation(SlideHelpers):
         name = self.spec.name if self.spec is not None else "built-in theme"
         if not args and not pairs:
             return
-        resolved = resolve_values(args, pairs, name)
+        try:
+            resolved = resolve_values(args, pairs, name,
+                                      enforce_required=self._template_chosen)
+        except ValueError as e:
+            if self._template_note:
+                raise ValueError(f"{self._template_note} {e}") from e
+            raise
         if resolved.unknown:
             declared = ", ".join(arg["name"] for arg in args) or "none"
             self._warn_deck(
                 W.TEMPLATE_ARG_UNKNOWN,
                 f"template_args {', '.join(map(repr, resolved.unknown))} are not "
                 f"declared by template {name!r} and were ignored (it declares: {declared}).",
+            )
+        if resolved.missing:
+            why = (self._template_note.rstrip(".") if self._template_note
+                   else f"the call named no template, so {name!r} was used")
+            self._warn_deck(
+                W.TEMPLATE_ARG_MISSING,
+                f"{why}; it requires {', '.join(resolved.missing)}, which were left blank. "
+                f"Pass them in template_args (see list_presentation_templates), "
+                f"or name the template you want.",
             )
         self._template_control_chars = resolved.control_chars
         self._template_values = resolved.values
@@ -349,6 +368,13 @@ class PowerpointPresentation(SlideHelpers):
             spec, note = template_spec, None
         else:
             spec, note = select_template(template, None if template else format)
+        # Kept for the template-argument error: a substituted template brings
+        # its own required args, and a failure naming a template the caller
+        # never asked for is baffling without this (the warning is lost with
+        # the build).
+        self._template_note = note
+        if note and template_spec is None and template:
+            self._template_chosen = False  # named, but not what it got
         if note:
             self._warn_deck(W.TEMPLATE_SUBSTITUTED, note)
 

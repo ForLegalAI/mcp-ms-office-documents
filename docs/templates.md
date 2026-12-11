@@ -163,14 +163,20 @@ The rules are Word's:
   `list` drive Word's conditionals and multi-choice controls, which a deck does
   not have, so such an argument is not offered.
 - **Required by default.** An argument without `required:` is required. A call
-  that leaves out a required argument with no `default`, gives a value of the
-  wrong type, or a value over 500 characters fails, and the error names every
-  problem at once — including any name the template does not declare (names
-  are case-sensitive). On a call that succeeds, an undeclared name is only
-  reported as an info warning.
-  Mind this on the **default** template: a call that names no template uses
-  it, and fails unless it passes the required arguments — the startup log
-  warns when the default has any without a `default`.
+  that names the template and leaves out a required argument with no
+  `default`, gives a value of the wrong type, or a value over 500 characters
+  fails, and the error names every problem at once — including any name the
+  template does not declare (names are case-sensitive) and the optional
+  arguments the call did not give. On a call that succeeds, an undeclared name
+  is only reported as an info warning.
+- **A template the caller did not choose.** A call that names no template gets
+  the default (or the first template of its aspect ratio), and one that names
+  a template that is not registered gets a stand-in. Such a call never knew
+  about that template's arguments, so it is not failed for leaving out a
+  required one: the placeholder is left blank and the response carries a
+  `template_arg_missing` warning naming it. A bad value the call *did* give
+  still fails. The startup log names the templates this can happen to — give
+  their required arguments a `default` to avoid the blank.
 - **Optional and missing.** An optional argument the call leaves out takes its
   `default`, or nothing. A blank value for an optional `int`, `float` or
   `date` counts as left out.

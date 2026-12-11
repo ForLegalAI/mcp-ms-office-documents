@@ -303,21 +303,31 @@ def load_specs(force: bool = False) -> List[TemplateSpec]:
                 logger.warning("[pptx-templates] %s: %s", spec.name, issue)
         if not any(spec.is_default for spec in specs):
             specs[0].is_default = True
-        for spec in specs:
-            needed = [arg["name"] for arg in spec.args
-                      if spec.is_default and arg.get("required", True) and "default" not in arg]
-            if needed:
-                # A call that names no template lands here, and fails unless it
-                # happens to pass these: worth knowing before callers find out.
-                logger.warning(
-                    "[pptx-templates] %s is the default template but requires %s with no "
-                    "default; a call that does not name a template must pass them in "
-                    "template_args. Give them a default, or mark them required: false.",
-                    spec.name, ", ".join(needed))
+        _warn_implicit_required(specs)
 
     _cache["fingerprint"] = fingerprint
     _cache["specs"] = specs
     return specs
+
+
+def _warn_implicit_required(specs: List[TemplateSpec]) -> None:
+    """Log the templates a call naming none can land on that require an
+    argument with no default. Such a call does not fail — the argument is left
+    blank and the caller warned — but the deck shows a gap the admin can close
+    with a default."""
+    implicit = {}
+    for aspect in [None] + sorted({spec.aspect for spec in specs if spec.aspect}):
+        spec, _ = _pick(specs, None, aspect)
+        implicit.setdefault(spec.name, (spec, []))[1].append(aspect or "default")
+    for spec, why in implicit.values():
+        needed = [arg["name"] for arg in spec.args
+                  if arg.get("required", True) and "default" not in arg]
+        if needed:
+            logger.warning(
+                "[pptx-templates] %s is what a call naming no template gets (%s), but it "
+                "requires %s with no default; such a call leaves them blank, with a "
+                "warning. Give them a default, or mark them required: false.",
+                spec.name, ", ".join(why), ", ".join(needed))
 
 
 def clear_cache() -> None:
@@ -340,13 +350,18 @@ def select_template(name: Optional[str] = None, format: Optional[str] = None):
     specs = load_specs()
     if not specs:
         return None, "no PowerPoint template is configured; used the built-in theme."
+    return _pick(specs, name, format)
 
+
+def _pick(specs: List[TemplateSpec], name: Optional[str], format: Optional[str]):
+    """:func:`select_template` over a given list, so :func:`load_specs` can ask
+    which template a call naming none would get without recursing."""
     if name:
         for spec in specs:
             if spec.name == name:
                 return spec, None
         available = ", ".join(spec.name for spec in specs)
-        fallback, _ = select_template(None, format)
+        fallback, _ = _pick(specs, None, format)
         return fallback, (
             f"template {name!r} is not registered (available: {available}); "
             f"used {fallback.name!r}."

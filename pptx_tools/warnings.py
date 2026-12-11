@@ -56,6 +56,7 @@ FOOTER_UNSUPPORTED = "footer_unsupported"
 # Template arguments ({{name}} tokens in the template).
 TEMPLATE_ARG_UNKNOWN = "template_arg_unknown"
 TEMPLATE_ARG_LINK_REFUSED = "template_arg_link_refused"
+TEMPLATE_ARG_MISSING = "template_arg_missing"
 
 # Template configuration, reported against the slide that read it.
 TEMPLATE_OPTION_INVALID = "template_option_invalid"
@@ -105,6 +106,7 @@ WARNING_SEVERITY: Dict[str, str] = {
 
     TEMPLATE_ARG_UNKNOWN: SEVERITY_INFO,
     TEMPLATE_ARG_LINK_REFUSED: SEVERITY_WARNING,
+    TEMPLATE_ARG_MISSING: SEVERITY_WARNING,
 
     TEMPLATE_OPTION_INVALID: SEVERITY_WARNING,
     TEMPLATE_FONT_SIZE_INVALID: SEVERITY_WARNING,

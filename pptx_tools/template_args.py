@@ -227,6 +227,7 @@ class ResolvedArgs:
     values: Dict[str, str] = field(default_factory=dict)  # every declared arg
     unknown: List[str] = field(default_factory=list)      # names nobody declared
     control_chars: int = 0                                # characters removed
+    missing: List[str] = field(default_factory=list)      # required, left blank
 
 
 def _coerce(arg: Dict[str, Any], text: str) -> Tuple[Optional[str], Optional[str]]:
@@ -270,7 +271,7 @@ def _default_text(arg: Dict[str, Any]) -> str:
 
 
 def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[Dict[str, Any]]],
-                   template: str) -> ResolvedArgs:
+                   template: str, enforce_required: bool = True) -> ResolvedArgs:
     """Every declared argument's text, from the caller's pairs or its default.
 
     Each supplied value goes through the same steps in the same order:
@@ -279,6 +280,12 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
     problem in the call — a missing required argument, a bad value, an
     over-long one, a name given twice — is collected and raised as one
     ``ValueError``, so the caller can fix the call in a single retry.
+
+    *enforce_required* is False when the caller did not choose this template
+    (no ``template`` given, or the one named is not registered): a required
+    argument it could not have known about is then left blank and listed in
+    ``missing`` for a warning, rather than failing a call that worked before
+    the template declared it. A value the caller did give is checked either way.
     """
     result = ResolvedArgs()
     declared = {arg["name"]: arg for arg in args}
@@ -327,9 +334,13 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
             continue  # refused above
         if "default" in arg:
             result.values[name] = _default_text(arg)
-        elif arg.get("required", True):
+        elif arg.get("required", True) and enforce_required:
             description = arg.get("description")
             missing.append(f"{name} ({description})" if description else name)
+        elif arg.get("required", True):
+            result.values[name] = ""
+            description = arg.get("description")
+            result.missing.append(f"{name} ({description})" if description else name)
         else:
             result.values[name] = ""
 
@@ -344,6 +355,13 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
                             + ", ".join(repr(name) for name in result.unknown)
                             + " (names are case-sensitive; it declares: "
                             + ", ".join(declared) + ")")
+        optional = [name for name, arg in declared.items() if name not in given
+                    and (not arg.get("required", True) or "default" in arg)]
+        if optional:
+            # A caller that skipped the listing learns from the error alone;
+            # without this it retries with the required ones and drops values
+            # the user gave for the rest (a date, an e-mail).
+            problems.append("optional, not given: " + ", ".join(optional))
         raise ValueError(f"Template {template!r} arguments: " + "; ".join(problems) + ".")
     return result
 

@@ -417,6 +417,17 @@ class TestValues:
         assert "not declared, and ignored: 'Client'" in message
         assert "case-sensitive; it declares: client" in message
 
+    def test_a_failed_call_names_the_optional_args_it_did_not_give(self):
+        """A model that skipped the listing learns the rest from the error."""
+        args = [{"name": "client", "type": "string", "description": "", "required": True},
+                {"name": "when", "type": "date", "description": "", "required": False},
+                {"name": "ref", "type": "string", "description": "", "required": True,
+                 "default": "R-1"},
+                {"name": "email", "type": "string", "description": "", "required": False}]
+        with pytest.raises(ValueError) as caught:
+            ta.resolve_values(args, [{"name": "email", "value": "a@b.cz"}], "tpl")
+        assert str(caught.value).endswith("optional, not given: when, ref.")
+
     def test_required_is_the_default_as_in_word(self, tmp_path):
         path = TemplateBuilder().on_layouts(["{{presenter}}"]).save(tmp_path / "t.pptx")
         undeclared_required = {"name": "presenter", "type": "string", "description": ""}

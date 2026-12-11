@@ -214,8 +214,27 @@ checks them itself: `resolve_values()` normalises newlines
 characters, applies the 500-character cap and coerces by the declared type,
 in that order, and raises **one** `ValueError` naming every problem in the
 call. A failed call's error also lists the names the template does not
-declare, since a misspelt name is usually why a required one is missing; a
-call that succeeds reports them only as `template_arg_unknown`. Shown text is `str()` of the coerced value, as in Word (`"042"` → `42`).
+declare, since a misspelt name is usually why a required one is missing, and
+the optional arguments not given, so a caller that skipped the listing can
+still pass them on its retry; a call that succeeds reports undeclared names
+only as `template_arg_unknown`. Shown text is `str()` of the coerced value, as in Word (`"042"` → `42`).
+
+**Required is enforced only on a template the caller chose.** Here the
+PowerPoint tool differs from a Word template, which *is* the tool the caller
+picked. A deck call that names no template lands on the default (or, since
+`format` always has a value, the first template of that aspect), and one that
+names an unregistered template gets a stand-in; neither caller could have
+known that template's arguments, and failing them would break every plain
+call the moment an admin declares a required argument. So the builder passes
+`enforce_required=False` to `resolve_values()` unless the template was named
+and found (or handed in by the admin preview): a missing required argument is
+then `""`, listed in `ResolvedArgs.missing`, and reported as
+`template_arg_missing`. Values the caller did give are checked either way, and
+a failure on a stand-in is prefixed with the substitution note, since the
+error otherwise names a template the caller never asked for. At load,
+`_warn_implicit_required()` logs every template a call naming none can reach
+(asked through `_pick()`, the registry-free core of `select_template()`) that
+requires an argument with no default.
 
 `apply_template_args()` runs right after the template is opened, before
 anything is built, so every slide inherits the filled-in layouts. It walks
