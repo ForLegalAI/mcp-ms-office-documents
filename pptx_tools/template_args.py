@@ -46,10 +46,10 @@ from dataclasses import dataclass, field
 from typing import Annotated, Any, Callable, Dict, List, Optional, Sequence, Tuple
 from urllib.parse import quote
 
-from pptx.enum.shapes import MSO_SHAPE_TYPE
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.oxml.xmlchemy import OxmlElement
+from pptx.shapes.group import GroupShape
 from pptx.text.text import _Run
 from pydantic import BeforeValidator, WithJsonSchema
 
@@ -81,8 +81,20 @@ _TYPES = {
 }
 _UNSUPPORTED_TYPES = {"bool", "boolean", "list", "list[str]", "list[string]"}
 
+
+def canonical_type(raw: Any) -> Optional[str]:
+    """The canonical spelling of a declared type, or None for one a deck
+    cannot show (``bool``, ``list``). An unknown spelling reads as
+    ``string``, as :func:`normalize_args` treats it."""
+    spelled = str(raw or "string").strip().lower()
+    if spelled in _UNSUPPORTED_TYPES:
+        return None
+    return _TYPES.get(spelled, "string")
+
 _NAME_RE = re.compile(r"^" + NAME + r"$")
 _URL_TOKEN_RE = re.compile(r"%7B%7B(" + NAME + r")%7D%7D", re.IGNORECASE)
+#: Both spellings at once (group 2: a plain token, group 3: an encoded one).
+_ANY_URL_TOKEN_RE = re.compile(TOKEN_RE.pattern + "|" + _URL_TOKEN_RE.pattern, re.IGNORECASE)
 _HLINK_XPATH = ".//a:hlinkClick | .//a:hlinkMouseOver | .//a:hlinkHover"
 #: What percent-encoding leaves alone when a value is part of a link target:
 #: enough for an e-mail address or a phone number, never "?", "&" or "=", so
@@ -280,6 +292,7 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
             continue
         given[name] = pair["value"]
 
+    blank = set()
     for name, raw in given.items():
         arg = declared.get(name)
         if arg is None:
@@ -290,6 +303,12 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
         text = normalize_newlines(str(raw))
         text, removed = clean_control_chars(text)
         result.control_chars += removed
+        if not text.strip() and arg["type"] != "string" and not arg.get("required", True):
+            # A blank int/float/date for an optional argument means "not set"
+            # — the schema publishes every value as a string — and takes the
+            # default below, rather than failing as "not a number".
+            blank.add(name)
+            continue
         if len(text) > MAX_VALUE_LENGTH:
             problems.append(f"{name!r} is {len(text)} characters long; the limit is "
                             f"{MAX_VALUE_LENGTH}")
@@ -304,7 +323,7 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
     for name, arg in declared.items():
         if name in result.values:
             continue
-        if name in given and given[name] is not None:
+        if name in given and given[name] is not None and name not in blank:
             continue  # refused above
         if "default" in arg:
             result.values[name] = _default_text(arg)
@@ -317,6 +336,14 @@ def resolve_values(args: Sequence[Dict[str, Any]], supplied: Optional[Sequence[D
     if missing:
         problems.insert(0, "missing required argument(s): " + "; ".join(missing))
     if problems:
+        if result.unknown:
+            # On success an unknown name is only an info warning; on failure it
+            # is often the cause ("Client" for "client"), so the one retry the
+            # error is meant to allow needs to see it.
+            problems.append("not declared, and ignored: "
+                            + ", ".join(repr(name) for name in result.unknown)
+                            + " (names are case-sensitive; it declares: "
+                            + ", ".join(declared) + ")")
         raise ValueError(f"Template {template!r} arguments: " + "; ".join(problems) + ".")
     return result
 
@@ -330,7 +357,10 @@ def _iter_text_frames(shapes, skip_placeholders: bool):
     for shape in shapes:
         if skip_placeholders and shape.is_placeholder:
             continue
-        if shape.shape_type == MSO_SHAPE_TYPE.GROUP:
+        # isinstance, not shape_type: python-pptx raises NotImplementedError
+        # from shape_type for a p:sp with no geometry or an ink contentPart,
+        # which would fail every build on such a template.
+        if isinstance(shape, GroupShape):
             yield from _iter_text_frames(shape.shapes, skip_placeholders)
             continue
         if getattr(shape, "has_text_frame", False) and shape.has_text_frame:
@@ -573,7 +603,11 @@ def _substitute_url(url: str, values: Dict[str, str]) -> Tuple[str, bool, bool]:
     emptied = False
 
     def whole(match) -> Optional[str]:
-        return values.get(match.group(2) if match.re is TOKEN_RE else match.group(1))
+        if match.re is TOKEN_RE:
+            return values.get(match.group(2))
+        if match.re is _URL_TOKEN_RE:
+            return values.get(match.group(1))
+        return values.get(match.group(2) or match.group(3))  # _ANY_URL_TOKEN_RE
 
     stripped = url.strip()
     for pattern in (TOKEN_RE, _URL_TOKEN_RE):
@@ -594,8 +628,10 @@ def _substitute_url(url: str, values: Dict[str, str]) -> Tuple[str, bool, bool]:
             emptied = True
         return quote(value.strip(), safe=_URL_SAFE)
 
-    url = TOKEN_RE.sub(replace, url)
-    url = _URL_TOKEN_RE.sub(replace, url)
+    # One pass over both spellings, so a value is never scanned again: a
+    # value of "{{other}}" is percent-encoded into "%7B%7Bother%7D%7D", which
+    # a second pass would fill with another argument's value.
+    url = _ANY_URL_TOKEN_RE.sub(replace, url)
     return url, changed, emptied
 
 
@@ -636,10 +672,12 @@ def apply_template_args(presentation, values: Dict[str, str], keep_slides: bool)
     refused: List[str] = []
     for owner, shapes, skip in _sources(presentation, keep_slides):
         part = owner.part
+        # Links first: a value's own markdown link, written by the paragraph
+        # pass, is caller text and must not have tokens filled in it.
+        refused.extend(_substitute_links(part, values))
         for frame in _iter_text_frames(shapes, skip):
             for paragraph in frame.paragraphs:
                 _substitute_paragraph(paragraph, values, part)
-        refused.extend(_substitute_links(part, values))
     return refused
 
 

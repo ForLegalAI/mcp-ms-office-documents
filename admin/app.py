@@ -37,6 +37,7 @@ import hashlib
 import json
 import logging
 import secrets
+from html import escape as html_escape
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -1313,14 +1314,21 @@ def build_admin_app(mcp, config: Config) -> FastHTML:
                                                     values=values)
             except Exception as e:
                 logger.exception("[admin] pptx preview failed")
-                return HTMLResponse(f"<p>Could not build a preview: {e}</p>", status_code=400)
+                # Escaped: the message repeats the admin's own values
+                # ("got '<b>…'"), which must not become markup.
+                return HTMLResponse(f"<p>Could not build a preview: {html_escape(str(e))}</p>",
+                                    status_code=400)
             headers = {
                 "Content-Disposition": f'attachment; filename="{spec["name"]}_preview.pptx"',
             }
             if warnings:
                 # Surfaced in a header because the response body is the deck
                 # itself; the same warnings reach the model on a real call.
-                headers["X-Preview-Warnings"] = " | ".join(warnings)[:900]
+                # ASCII only: Starlette encodes headers as latin-1, so a Czech
+                # layout name or value ("ř") failed the response with a 500,
+                # and a latin-1 byte ("í") is still not portable to clients.
+                headers["X-Preview-Warnings"] = (
+                    " | ".join(warnings)[:900].encode("ascii", "replace").decode("ascii"))
             return Response(
                 content=out,
                 media_type=(

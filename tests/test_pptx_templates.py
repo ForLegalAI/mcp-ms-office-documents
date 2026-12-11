@@ -872,6 +872,14 @@ class TestTemplateArgsInTheRegistry:
         assert "cannot show" in log and "invalid name" in log
         assert "declared twice" in log and "unknown type" in log
 
+    def test_a_default_template_with_required_args_is_warned_about(self, registry, caplog):
+        """A call naming no template lands on the default, and would fail."""
+        self._load(registry, [{"name": "presenter"},
+                              {"name": "level", "required": False},
+                              {"name": "tone", "default": "formal"}])
+        assert "brand is the default template but requires presenter with no default" \
+            in caplog.text
+
     def test_legacy_slots_publish_no_args(self, registry):
         assert all(spec.summary()["args"] == [] for spec in load_specs())
 

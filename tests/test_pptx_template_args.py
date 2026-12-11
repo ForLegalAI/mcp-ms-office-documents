@@ -353,6 +353,21 @@ class TestLinkTargets:
         assert all(r.hyperlink.address == "https://firm.cz" for r in runs)
         assert dangling_ids(part) == []
 
+    def test_a_value_is_not_filled_with_another_value(self, tmp_path):
+        """A value of "{{other}}" is percent-encoded once, never re-scanned."""
+        path = (TemplateBuilder().on_layouts(["mail"], link="mailto:{{email}}")
+                .save(tmp_path / "t.pptx"))
+        other = {"name": "other", "type": "string", "description": "", "required": False}
+        _, deck = build(path, [EMAIL, other], {"email": "{{other}}", "other": "x@y.cz"})
+        assert list(self._targets(deck).values()) == ["mailto:%7B%7Bother%7D%7D"]
+
+    def test_a_link_in_a_value_is_caller_text(self, tmp_path):
+        """Tokens in the value's own markdown link are never filled."""
+        path = TemplateBuilder().on_layouts(["By {{presenter}}"]).save(tmp_path / "t.pptx")
+        _, deck = build(path, [PRESENTER, EMAIL],
+                        {"presenter": "[Jana](https://firm.cz/{{email}})", "email": "x"})
+        assert list(self._targets(deck).values()) == ["https://firm.cz/{{email}}"]
+
 
 # =============================================================================
 # Values: Word's rules
@@ -377,6 +392,30 @@ class TestValues:
         assert "'when' must be a date written YYYY-MM-DD" in message
         assert "'note' is 501 characters long" in message
         assert "'note' is given more than once" in message
+
+    def test_a_blank_optional_number_or_date_is_not_set(self, tmp_path):
+        """The schema publishes every value as a string, so "" means unset."""
+        args = [{"name": "count", "type": "int", "description": "", "required": False,
+                 "default": 3},
+                {"name": "when", "type": "date", "description": "", "required": False}]
+        resolved = ta.resolve_values(args, [{"name": "count", "value": " "},
+                                            {"name": "when", "value": ""}], "tpl")
+        assert resolved.values == {"count": "3", "when": ""}
+        required = [dict(args[0], required=True)]
+        required[0].pop("default")
+        with pytest.raises(ValueError, match="'count' must be a whole number"):
+            ta.resolve_values(required, [{"name": "count", "value": ""}], "tpl")
+
+    def test_a_failed_call_names_the_undeclared_names_too(self):
+        """A misspelt name is usually why a required one is missing; the
+        error is the caller's one chance to see it."""
+        args = [{"name": "client", "type": "string", "description": "", "required": True}]
+        with pytest.raises(ValueError) as caught:
+            ta.resolve_values(args, [{"name": "Client", "value": "x"}], "tpl")
+        message = str(caught.value)
+        assert "missing required argument(s): client" in message
+        assert "not declared, and ignored: 'Client'" in message
+        assert "case-sensitive; it declares: client" in message
 
     def test_required_is_the_default_as_in_word(self, tmp_path):
         path = TemplateBuilder().on_layouts(["{{presenter}}"]).save(tmp_path / "t.pptx")
@@ -623,3 +662,18 @@ class TestToolBoundary:
                                  slides=DECK, template="brand")
         assert result.is_error
         assert "presenter (Who presents)" in result.content[0].text
+
+
+class TestShapesWithoutAType:
+
+    def test_a_shape_python_pptx_cannot_classify_does_not_fail_the_build(self, tmp_path):
+        """shape_type raises NotImplementedError for a p:sp with no geometry."""
+        builder = TemplateBuilder().on_layouts(["By {{presenter}}"])
+        odd = builder.scratch.shapes.add_shape(1, Inches(1), Inches(1), Inches(1), Inches(1))
+        odd._element.spPr.remove(odd._element.spPr.find(qn("a:prstGeom")))
+        for layout in builder.prs.slide_layouts:
+            layout.shapes._spTree.append(copy.deepcopy(odd._element))
+        path = builder.save(tmp_path / "t.pptx")
+        assert ta.scan_template(open_template(path)).tokens == ["presenter"]
+        _, deck = build(path, [PRESENTER], {"presenter": "Jana"})
+        assert layout_box(deck, needle="By").text_frame.text == "By Jana"

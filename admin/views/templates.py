@@ -22,6 +22,7 @@ from admin.kinds import ARG_TYPES, PPTX_ARG_TYPES, STYLE_GROUPS, descriptor
 from admin.sections import section_for_kind
 from admin.store import KIND_DOCX, KIND_PPTX
 from admin.views.shell import back_link, form_actions, kind_page, name_field
+from pptx_tools.template_args import canonical_type
 from template_registry import is_enabled
 
 # ---------------------------------------------------------------------------
@@ -426,8 +427,10 @@ def pptx_analysis_report(analysis: PptxAnalysis, spec: Optional[Dict[str, Any]] 
     if rec.orphan_args:
         items.append(c.flash("Args with no matching placeholder (they'll be ignored by "
                              "the deck): " + ", ".join(rec.orphan_args), "warn"))
+    # canonical_type, not PPTX_ARG_TYPES: "str" and "integer" are spellings
+    # the builder accepts, and only bool and list are left unpublished.
     unsupported = [a.get("name") for a in args if isinstance(a, dict)
-                   and str(a.get("type", "string")).lower() not in PPTX_ARG_TYPES]
+                   and canonical_type(a.get("type")) is None]
     if unsupported:
         items.append(c.flash("A PowerPoint template cannot show bool or list "
                              "arguments; these are not offered to the AI: "
@@ -591,7 +594,15 @@ def _pptx_arg_rows(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
     names = set()
     for arg in spec.get("args") or []:
         if isinstance(arg, dict):
-            rows.append(arg_row(arg, types=PPTX_ARG_TYPES))
+            canonical = canonical_type(arg.get("type"))
+            if canonical is None:
+                # A bool or list arg keeps its own type as an option, or the
+                # select would fall back to "string" and a save would publish
+                # an argument the report says is not offered.
+                types = PPTX_ARG_TYPES + (str(arg.get("type")).lower(),)
+            else:
+                arg, types = {**arg, "type": canonical}, PPTX_ARG_TYPES
+            rows.append(arg_row(arg, types=types))
             names.add(arg.get("name"))
     for name in (analysis.placeholders if analysis else []):
         if name not in names:
@@ -619,9 +630,9 @@ def _pptx_args_card(spec: Dict[str, Any], analysis: Optional[PptxAnalysis]):
         # "Add argument" clones this row rather than the page-wide one, so a
         # new row offers only the types a deck can show.
         Template(arg_row(types=PPTX_ARG_TYPES), id="argrow-template"),
-        Div(Button("+ Add argument", type="button", cls="btn btn-secondary btn-sm",
-                   onclick="adminAddArgRow()"), style="margin-top:.6rem"),
         title="Arguments",
+        actions=[Button("+ Add argument", type="button", cls="btn btn-secondary btn-sm",
+                        onclick="adminAddArgRow()")],
     )
 
 

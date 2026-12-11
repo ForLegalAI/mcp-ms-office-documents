@@ -125,6 +125,7 @@ class PowerpointPresentation(SlideHelpers):
         # anything reads them, so every slide built on a layout inherits the
         # filled-in text. Raises ValueError for a call that cannot be honoured.
         self._template_values: dict = {}
+        self._template_caller_values: List[str] = []
         self._template_control_chars = 0
         self._apply_template_args(template_args)
         self._layouts = LayoutResolver(
@@ -203,7 +204,9 @@ class PowerpointPresentation(SlideHelpers):
         # own (it keeps the label as text); the caller hears it here, once.
         refused = [target for text in caller_strings(self.slides)
                    for target in refused_link_targets(text)]
-        refused += [target for text in self._template_values.values()
+        # Only the caller's own values: a default is the template author's
+        # text, and the caller cannot fix it.
+        refused += [target for text in self._template_caller_values
                     for target in refused_link_targets(text)]
         if refused:
             self._warn_deck(W.LINK_REFUSED, refused_links_message(refused))
@@ -231,6 +234,9 @@ class PowerpointPresentation(SlideHelpers):
             )
         self._template_control_chars = resolved.control_chars
         self._template_values = resolved.values
+        given = {pair["name"] for pair in pairs or []}
+        self._template_caller_values = [value for key, value in resolved.values.items()
+                                        if key in given]
         refused = apply_template_args(
             self.presentation, resolved.values,
             keep_slides=self.spec is not None and not self.spec.strip_slides,

@@ -165,9 +165,15 @@ The rules are Word's:
 - **Required by default.** An argument without `required:` is required. A call
   that leaves out a required argument with no `default`, gives a value of the
   wrong type, or a value over 500 characters fails, and the error names every
-  problem at once.
+  problem at once — including any name the template does not declare (names
+  are case-sensitive). On a call that succeeds, an undeclared name is only
+  reported as an info warning.
+  Mind this on the **default** template: a call that names no template uses
+  it, and fails unless it passes the required arguments — the startup log
+  warns when the default has any without a `default`.
 - **Optional and missing.** An optional argument the call leaves out takes its
-  `default`, or nothing.
+  `default`, or nothing. A blank value for an optional `int`, `float` or
+  `date` counts as left out.
 - **Undeclared placeholders.** A placeholder with no declared argument stays as
   written; the admin and the startup log point it out.
 - **Values.** Inline markdown works (`**bold**`, `*italic*`,
@@ -180,7 +186,7 @@ Where placeholders are filled:
 |-------|---------|
 | text boxes, groups and tables on layouts and the slide master | yes |
 | the template's own slides, when `strip_slides: false` | yes |
-| link targets, e.g. a `mailto:{{presenter_email}}` link | yes — the value is URL-encoded, and a link whose result is not http, https, mailto or tel is removed (its text stays) and reported |
+| link targets, e.g. a `mailto:{{presenter_email}}` link | yes — the value is URL-encoded, and a link whose result is not http, https, mailto or tel is removed (its text stays) and reported; a link whose placeholder is left empty is removed quietly, its text kept |
 | `defaults.footer_text` | yes, as plain text |
 | the caller's own text and `footer_text` | no — the caller writes the value directly |
 | placeholders (title, footer, slide number boxes) on a layout | no — they never reach a slide; use a text box, or `defaults.footer_text` for the footer |

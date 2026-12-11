@@ -102,7 +102,7 @@ warnings list instead.
 | `layouts.py` | Layout roles, `classify_layout()`, `role_for_slide()`, `LayoutResolver` |
 | `placeholder_style.py` | Reading placeholder geometry, character style, size and list style from a template, and replaying them on plain text boxes (`read_title_style()`, `read_content_rect()`, `content_columns()`, `read_body_font_size()`, `draw_title_box()`, `apply_list_style()`) |
 | `templates.py` | `TemplateSpec`, the registry loaded from YAML with an mtime-fingerprint cache, `.potx` handling, `select_template()`, `validate_templates()` |
-| `template_args.py` | `{{name}}` template arguments: `normalize_args()` (the YAML `args`), `TemplateArgsInput` (the tool parameter), `resolve_values()`, `apply_template_args()`, `substitute_plain()` (the template footer), `scan_template()` (validation, discovery, admin analysis) |
+| `template_args.py` | `{{name}}` template arguments: `normalize_args()` (the YAML `args`), `canonical_type()` (a declared type's spelling, for the admin editor), `TemplateArgsInput` (the tool parameter), `resolve_values()`, `apply_template_args()`, `substitute_plain()` (the template footer), `scan_template()` (validation, discovery, admin analysis) |
 | `chart_utils.py` | Category charts from `CategoryChartData`, scatter from `XyChartData`, legend, title, data labels, axis titles |
 | `inline_formatting.py` | Parses the shared inline grammar into `InlineSegment` records (`iter_inline_segments()`) and renders them into python-pptx runs |
 | `constants.py` | Aspect ratios, positional layout fallbacks, typography, autofit ratios, table colours (theme names, not literals) |
@@ -213,7 +213,9 @@ checks them itself: `resolve_values()` normalises newlines
 (`inline_markdown.normalize_newlines()`, as Word does), removes control
 characters, applies the 500-character cap and coerces by the declared type,
 in that order, and raises **one** `ValueError` naming every problem in the
-call. Shown text is `str()` of the coerced value, as in Word (`"042"` → `42`).
+call. A failed call's error also lists the names the template does not
+declare, since a misspelt name is usually why a required one is missing; a
+call that succeeds reports them only as `template_arg_unknown`. Shown text is `str()` of the coerced value, as in Word (`"042"` → `42`).
 
 `apply_template_args()` runs right after the template is opened, before
 anything is built, so every slide inherits the filled-in layouts. It walks
@@ -236,7 +238,13 @@ release, never by editing a relationship in place: one relationship can
 serve several runs. A token inside a longer target is percent-encoded (a
 value cannot add a `?bcc=` to a `mailto:`), a whole-target token takes the
 value as written, and a result that is not an allowed scheme removes the
-link and reports `template_arg_link_refused`. `defaults.footer_text` is
+link and reports `template_arg_link_refused`. Both spellings of a token
+(`{{name}}` and its percent-encoded form) are filled in one regex pass, and
+each part's links are rewritten *before* its paragraphs: a value is caller
+text, so neither a value of `{{other}}` nor a token in a value's own
+markdown link is ever filled. Shapes are walked by class (`GroupShape`),
+never `shape_type`, which raises for a `p:sp` with no geometry and would
+fail every build on such a template. `defaults.footer_text` is
 filled by `substitute_plain()` where the builder reads it, as plain text,
 because the footer is written without inline rendering.
 

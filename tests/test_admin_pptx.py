@@ -749,3 +749,75 @@ class TestPptxArguments:
         spec = {"name": "brand", "args": [{"name": "presenter", "type": "string"}]}
         data, _ = render_pptx_preview(path, spec, values={"presenter": "Jana"})
         assert _layout_text(data) == "By Jana"
+
+    def test_a_bool_arg_keeps_its_type_in_the_editor(self, admin_client):
+        """The select used to fall back to "string", so a save published it."""
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        _post(client, "/admin/pptx/save", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            **dict(ARG_FIELDS, arg_type="bool")})
+        html = client.get("/admin/pptx/brand/edit").text
+        rows = html.split('id="argrows"', 1)[1].split("</tbody>", 1)[0]
+        assert '<option value="bool" selected>' in rows
+        assert "cannot show bool or list" in html
+
+    def test_type_spellings_the_builder_accepts_are_not_unsupported(self, admin_client):
+        import yaml
+        client, cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token())
+        spec_dir = cfg / "pptx_templates.d"
+        spec_dir.mkdir(exist_ok=True)
+        (spec_dir / "brand.yaml").write_text(yaml.safe_dump({
+            "name": "brand", "pptx_path": "brand.pptx",
+            "args": [{"name": "presenter", "type": "str"}],
+        }), encoding="utf-8")
+        html = client.get("/admin/pptx/brand/edit").text
+        assert "cannot show bool or list" not in html
+        rows = html.split('id="argrows"', 1)[1].split("</tbody>", 1)[0]
+        assert '<option value="string" selected>' in rows
+
+    def test_a_refused_preview_value_is_escaped_in_the_error(self, admin_client):
+        """The message repeats the admin's value; it must not become markup."""
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token("On {{when}}"))
+        r = _post(client, "/admin/pptx/preview", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            "preview_values": "1", "value_when": "<b>soon</b>",
+            **dict(ARG_FIELDS, arg_name="when", arg_type="date")})
+        assert r.status_code == 400
+        assert "<b>soon</b>" not in r.text and "&lt;b&gt;soon&lt;/b&gt;" in r.text
+
+    def test_a_blank_optional_date_previews_as_unset(self, admin_client):
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(_pptx_with_token("On {{when}}"))
+        r = _post(client, "/admin/pptx/preview", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            "preview_values": "1", "value_when": "",
+            **dict(ARG_FIELDS, arg_name="when", arg_type="date", arg_required="false")})
+        assert r.status_code == 200
+        assert _layout_text(r.content) == "On "
+
+    def test_a_warning_outside_latin1_does_not_fail_the_preview(self, admin_client):
+        """Headers are latin-1; "Jiří" in a refused link target used to 500."""
+        import copy
+        from pptx.util import Inches
+        prs = PptxReader(str(TEMPLATE_16_9))
+        scratch = prs.slides.add_slide(prs.slide_layouts[6])
+        box = scratch.shapes.add_textbox(Inches(1), Inches(6.6), Inches(6), Inches(0.5))
+        box.text_frame.text = "Web"
+        for layout in prs.slide_layouts:
+            element = copy.deepcopy(box._element)
+            layout.shapes._spTree.append(element)
+            shape = next(s for s in layout.shapes if s._element is element)
+            shape.text_frame.paragraphs[0].runs[0].hyperlink.address = "{{site}}"
+        buffer = io.BytesIO()
+        prs.save(buffer)
+        client, _cfg, custom, _mcp = admin_client
+        (custom / "brand.pptx").write_bytes(buffer.getvalue())
+        r = _post(client, "/admin/pptx/preview", data={
+            "name": "brand", "asset_filename": "brand.pptx", "strip_slides": "1",
+            "preview_values": "1", "value_site": "Jiří",
+            **dict(ARG_FIELDS, arg_name="site")})
+        assert r.status_code == 200
+        assert "Ji??" in r.headers["X-Preview-Warnings"]

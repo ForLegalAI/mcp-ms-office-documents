@@ -303,6 +303,17 @@ def load_specs(force: bool = False) -> List[TemplateSpec]:
                 logger.warning("[pptx-templates] %s: %s", spec.name, issue)
         if not any(spec.is_default for spec in specs):
             specs[0].is_default = True
+        for spec in specs:
+            needed = [arg["name"] for arg in spec.args
+                      if spec.is_default and arg.get("required", True) and "default" not in arg]
+            if needed:
+                # A call that names no template lands here, and fails unless it
+                # happens to pass these: worth knowing before callers find out.
+                logger.warning(
+                    "[pptx-templates] %s is the default template but requires %s with no "
+                    "default; a call that does not name a template must pass them in "
+                    "template_args. Give them a default, or mark them required: false.",
+                    spec.name, ", ".join(needed))
 
     _cache["fingerprint"] = fingerprint
     _cache["specs"] = specs
