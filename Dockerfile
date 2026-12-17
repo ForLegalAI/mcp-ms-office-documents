@@ -29,7 +29,7 @@ ENV PATH="/opt/venv/bin:$PATH"
 # the venv is what ships. Upgrade it before anything else so the image carries
 # a pip without the 25.x/26.0 advisories (CVE-2025-8869, CVE-2026-3219, …).
 RUN --mount=type=cache,target=/root/.cache/pip \
-    pip install --upgrade "pip>=26.2"
+    pip install --upgrade "pip>=26.3.1"
 
 # Download dependencies as a separate step to take advantage of Docker's caching.
 # Leverage a cache mount to /root/.cache/pip to speed up subsequent builds.
@@ -53,7 +53,7 @@ RUN apk upgrade --no-cache
 
 # The base image's own pip (outside the venv) is scanned too; bring it to the
 # same fixed release.
-RUN pip install --no-cache-dir --upgrade "pip>=26.2"
+RUN pip install --no-cache-dir --upgrade "pip>=26.3.1"
 
 # Font files for the PowerPoint fit estimate, which measures text against a
 # real face rather than counting characters. Each package is metric-compatible

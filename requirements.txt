@@ -2,8 +2,8 @@ python-pptx==1.0.2
 # Pulled in by python-pptx for images; named here because pptx_tools/text_metrics.py
 # imports it directly to measure text against real font metrics.
 Pillow>=13.0.0
-boto3>=1.44.23
-botocore>=1.44.23
+boto3>=1.45.2
+botocore>=1.45.2
 python-docx==1.2.0
 beautifulsoup4>=4.15.0
 # Pulled in by beautifulsoup4; floored here because releases before 4.0.0 have
@@ -11,15 +11,15 @@ beautifulsoup4>=4.15.0
 # Nothing here calls .select() today, but an install must not resolve to them.
 soupsieve>=4.0.0
 openpyxl>=3.1.5
-# Held on 2.x, on purpose: botocore requires <3.0.0 today, and 3.0/4.0 change
-# parsing and tz behaviour that xlsx_tools/helpers.py has not been tested on.
-# Lift the cap only together with that check.
-python-dateutil>=2.9.0.post0,<3
-fastmcp==4.2.8
+# xlsx_tools/helpers.py calls only parser.parse(dayfirst=True), which 3.0/4.0
+# left unchanged (4.0's stricter numeric fields apply to isoparse, and the 3.0
+# rewrite to tz.tzfile). 4.x needs Python 3.11+.
+python-dateutil>=4.0.0
+fastmcp==4.2.10
 pydantic>=2.14.4
-PyYAML>=6.0.4
+PyYAML>=6.0.5
 pystache>=0.6.8
-google-cloud-storage>=3.18.1
+google-cloud-storage>=3.18.2
 azure-storage-blob>=12.31.1
 requests>=2.34.2
 # Pulled in by requests; floored here because releases before 2026.10.19 still
@@ -30,5 +30,5 @@ certifi>=2026.11.20
 httpx>=0.29.0
 defusedxml>=0.7.1
 python-dotenv>=1.2.4
-python-fasthtml>=0.15.3
-python-multipart>=0.0.34
+python-fasthtml>=0.15.5
+python-multipart>=0.0.36
