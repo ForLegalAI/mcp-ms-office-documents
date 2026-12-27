@@ -2,20 +2,20 @@ python-pptx==1.0.2
 # Pulled in by python-pptx for images; named here because pptx_tools/text_metrics.py
 # imports it directly to measure text against real font metrics.
 Pillow>=13.0.0
-boto3>=1.45.2
-botocore>=1.45.2
+boto3>=1.45.8
+botocore>=1.45.8
 python-docx==1.2.0
 beautifulsoup4>=4.15.0
 # Pulled in by beautifulsoup4; floored here because releases before 4.0.0 have
 # CSS-selector ReDoS and quadratic-matching advisories (CVE-2026-126190..126193).
 # Nothing here calls .select() today, but an install must not resolve to them.
-soupsieve>=4.0.0
+soupsieve>=4.1.6
 openpyxl>=3.1.5
 # xlsx_tools/helpers.py calls only parser.parse(dayfirst=True), which 3.0/4.0
 # left unchanged (4.0's stricter numeric fields apply to isoparse, and the 3.0
 # rewrite to tz.tzfile). 4.x needs Python 3.11+.
 python-dateutil>=4.0.0
-fastmcp==4.2.10
+fastmcp==4.2.11
 pydantic>=2.14.4
 PyYAML>=6.0.5
 pystache>=0.6.8
@@ -29,6 +29,6 @@ certifi>=2026.11.20
 # backend (upload_tools/backends/librechat.py) imports it directly.
 httpx>=0.29.0
 defusedxml>=0.7.1
-python-dotenv>=1.2.4
-python-fasthtml>=0.15.5
-python-multipart>=0.0.36
+python-dotenv>=1.2.5
+python-fasthtml>=0.15.15
+python-multipart>=0.0.37
