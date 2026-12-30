@@ -242,7 +242,7 @@ async def create_excel_document(
 )
 async def create_word_document(
     markdown_content: Annotated[str, Field(description=(
-        "Markdown content for the document body. Separate all block elements with blank lines.\n"
+        "Markdown content for the document body. The default template starts with your first block or the requested table of contents. Separate all block elements with blank lines.\n"
         "\n"
         "BLOCK ELEMENTS (each on its own line):\n"
         "- Headings: # H1, ## H2, ### H3, #### H4, ##### H5, ###### H6\n"

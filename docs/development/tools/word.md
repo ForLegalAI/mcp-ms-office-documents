@@ -35,6 +35,7 @@ markdown_content
   ▼  base_docx_tool._markdown_to_doc()
   ├─ document_features.load_templates()      resolve custom/default .docx template
   ├─ Document(path)                           open it (blank document if none)
+  ├─ _remove_template_placeholder()           drop a lone empty paragraph with at most style and numbering
   ├─ core_properties                          title, author, subject
   ├─ document_features.add_toc()              optional TOC field, before the body
   ├─ document_features.set_header_footer()    {page}/{pages} become PAGE/NUMPAGES fields
