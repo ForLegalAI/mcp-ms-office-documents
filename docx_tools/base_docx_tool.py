@@ -35,13 +35,24 @@ def _remove_template_placeholder(doc):
     if len(blocks) != 1 or blocks[0].tag != qn("w:p"):
         return
 
-    # Empty text alone is ambiguous. Keep runs (including drawings and
-    # breaks), bookmarks and any layout properties such as section breaks.
+    # Word can format the paragraph mark even when there are no runs.
+    # Preserve layout properties such as spacing, alignment and section breaks.
     paragraph = blocks[0]
-    for child in paragraph:
-        if child.tag != qn("w:pPr"):
+    props = paragraph.pPr
+    if props is not None:
+        if any(prop.tag not in (qn("w:pStyle"), qn("w:numPr"), qn("w:rPr")) for prop in props):
             return
-        if any(prop.tag not in (qn("w:pStyle"), qn("w:numPr")) for prop in child):
+
+    # Only discard Word's empty return-position bookmark, never a named
+    # destination, a partial bookmark or content such as a drawing.
+    content = [child for child in paragraph if child is not props]
+    if content:
+        if len(content) != 2:
+            return
+        start, end = content
+        if (start.tag != qn("w:bookmarkStart") or start.get(qn("w:name")) != "_GoBack"
+                or end.tag != qn("w:bookmarkEnd") or start.get(qn("w:id")) is None
+                or start.get(qn("w:id")) != end.get(qn("w:id"))):
             return
     body.remove(paragraph)
 
