@@ -16,8 +16,11 @@ sys.path.insert(0, str(project_root))
 import pytest
 from docx import Document
 from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.oxml import OxmlElement
+from docx.oxml.ns import qn
 
-from docx_tools.base_docx_tool import _markdown_to_doc
+import template_utils
+from docx_tools.base_docx_tool import _markdown_to_doc, _markdown_to_word_buffer
 from docx_tools.inline_formatting import parse_inline_formatting
 
 # Output directory for test files
@@ -65,6 +68,81 @@ def save_test_document(markdown: str, filename: str) -> Document:
     doc.save(str(output_path))
     print(f"Saved: {output_path}")
     return doc
+
+
+class TestTemplateBody:
+    """Regression tests for the blank bullet before the first block (#219)."""
+
+    @pytest.mark.parametrize("style, keep", [("rPr", False), ("spacing", True), ("jc", True)])
+    def test_empty_paragraph_properties(self, tmp_path, monkeypatch, style, keep):
+        template = Document()
+        props = template.add_paragraph()._p.get_or_add_pPr()
+        prop = OxmlElement("w:" + style)
+        if style == "rPr":
+            lang = OxmlElement("w:lang")
+            lang.set(qn("w:val"), "cs-CZ")
+            prop.append(lang)
+        elif style == "spacing":
+            prop.set(qn("w:after"), "240")
+        else:
+            prop.set(qn("w:val"), "center")
+        props.append(prop)
+        path = tmp_path / "formatted.docx"
+        template.save(path)
+        monkeypatch.setattr("docx_tools.base_docx_tool.load_templates", lambda: path)
+        doc = create_word_document("Body")
+        assert [p.text for p in doc.paragraphs] == (["", "Body"] if keep else ["Body"])
+
+    @pytest.mark.parametrize("name, end_id, keep", [
+        ("_GoBack", "4", False),
+        ("Chapter", "4", True),
+        ("_GoBack", "5", True),
+    ])
+    def test_empty_bookmark(self, tmp_path, monkeypatch, name, end_id, keep):
+        template = Document()
+        paragraph = template.add_paragraph()._p
+        start = OxmlElement("w:bookmarkStart")
+        start.set(qn("w:id"), "4")
+        start.set(qn("w:name"), name)
+        end = OxmlElement("w:bookmarkEnd")
+        end.set(qn("w:id"), end_id)
+        paragraph.extend([start, end])
+        path = tmp_path / "bookmark.docx"
+        template.save(path)
+        monkeypatch.setattr("docx_tools.base_docx_tool.load_templates", lambda: path)
+        doc = create_word_document("Body")
+        assert [p.text for p in doc.paragraphs] == (["", "Body"] if keep else ["Body"])
+
+    @pytest.mark.parametrize("include_toc, first", [(False, "Ahoj"), (True, "Table of Contents")])
+    def test_first_block_in_saved_document(self, monkeypatch, include_toc, first):
+        monkeypatch.setattr(template_utils, "_candidate_dirs", lambda: [template_utils.LOCAL_DEFAULT_DIR])
+        buffer, _ = _markdown_to_word_buffer("Ahoj", include_toc=include_toc)
+        doc = Document(buffer)
+        assert doc.paragraphs[0].text == first
+        assert len(doc.sections) == 1
+
+    @pytest.mark.parametrize("cover", [False, True])
+    def test_page_break_is_preserved(self, tmp_path, monkeypatch, cover):
+        template = Document()
+        if cover:
+            template.add_heading("Cover", level=1)
+        template.add_page_break()
+        path = tmp_path / "cover.docx"
+        template.save(path)
+        monkeypatch.setattr("docx_tools.base_docx_tool.load_templates", lambda: path)
+        doc = create_word_document("Body")
+        assert [p.text for p in doc.paragraphs] == (["Cover"] if cover else []) + ["", "Body"]
+        assert doc.paragraphs[-2]._p.xpath(".//w:br[@w:type='page']")
+
+    def test_empty_paragraph_with_section_break_is_preserved(self, tmp_path, monkeypatch):
+        template = Document()
+        template.add_section()
+        path = tmp_path / "sections.docx"
+        template.save(path)
+        monkeypatch.setattr("docx_tools.base_docx_tool.load_templates", lambda: path)
+        doc = create_word_document("Body")
+        assert len(doc.sections) == 2
+        assert doc.paragraphs[-1].text == "Body"
 
 
 # =============================================================================

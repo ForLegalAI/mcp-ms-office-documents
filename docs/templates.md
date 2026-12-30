@@ -12,7 +12,7 @@ Place files in the `custom_templates/` folder:
 |----------|----------|-------|
 | PowerPoint 4:3 | `custom_pptx_template_4_3.pptx` | Or register several by name — see below |
 | PowerPoint 16:9 | `custom_pptx_template_16_9.pptx` | Or register several by name — see below |
-| Word | `custom_docx_template.docx` | |
+| Word | `custom_docx_template.docx` | A lone empty paragraph may carry a style, numbering, paragraph-mark formatting or Word's empty `_GoBack` bookmark. The renderer skips this placeholder and retains other bookmarks, content and page layout. |
 | Email wrapper | `custom_email_template.html` | Base it on `default_templates/default_email_template.html` |
 | Excel named styles | `custom_xlsx_template.xlsx` | Any named cell style in it becomes usable as `style:<Name>` in a `styles:` directive; see [Markdown reference](markdown-reference.md#excel) |
 

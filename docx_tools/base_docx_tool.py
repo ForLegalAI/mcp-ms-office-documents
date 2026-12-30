@@ -13,6 +13,7 @@ import logging
 from typing import List, Tuple
 
 from docx import Document
+from docx.oxml.ns import qn
 
 from inline_markdown import refused_link_targets, refused_links_message
 from upload_tools import upload_file
@@ -25,6 +26,35 @@ from . import warnings as W
 from .warnings import channel as warning_channel
 
 logger = logging.getLogger(__name__)
+
+
+def _remove_template_placeholder(doc):
+    """Drop the lone empty paragraph left by Word in a blank template (#219)."""
+    body = doc._element.body
+    blocks = [child for child in body if child.tag != qn("w:sectPr")]
+    if len(blocks) != 1 or blocks[0].tag != qn("w:p"):
+        return
+
+    # Word can format the paragraph mark even when there are no runs.
+    # Preserve layout properties such as spacing, alignment and section breaks.
+    paragraph = blocks[0]
+    props = paragraph.pPr
+    if props is not None:
+        if any(prop.tag not in (qn("w:pStyle"), qn("w:numPr"), qn("w:rPr")) for prop in props):
+            return
+
+    # Only discard Word's empty return-position bookmark, never a named
+    # destination, a partial bookmark or content such as a drawing.
+    content = [child for child in paragraph if child is not props]
+    if content:
+        if len(content) != 2:
+            return
+        start, end = content
+        if (start.tag != qn("w:bookmarkStart") or start.get(qn("w:name")) != "_GoBack"
+                or end.tag != qn("w:bookmarkEnd") or start.get(qn("w:id")) is None
+                or start.get(qn("w:id")) != end.get(qn("w:id"))):
+            return
+    body.remove(paragraph)
 
 
 def _markdown_to_doc(markdown_content, title=None, author=None, subject=None,
@@ -51,6 +81,7 @@ def _markdown_to_doc(markdown_content, title=None, author=None, subject=None,
         if path:
             logger.debug(f"Using Word template at: {path}")
             doc = Document(path)
+            _remove_template_placeholder(doc)
         else:
             doc = Document()  # Create blank document if no template
             logger.warning("No template found, creating blank document")

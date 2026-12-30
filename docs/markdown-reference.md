@@ -6,6 +6,9 @@ The Word and Excel tools accept Markdown documents; the PowerPoint tool takes st
 
 ## Word
 
+With the default template, the first Markdown block starts the document
+unless you request a table of contents, which comes first.
+
 **Tool parameters** (`create_word_from_markdown`):
 
 | Parameter | Description |
